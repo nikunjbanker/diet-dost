@@ -30,4 +30,9 @@ public interface IPhotoStorageService
     /// </summary>
     Task<bool> PurgeExpiredPhotoAsync(string userId, string relativePathOrUrl, CancellationToken ct = default)
         => Task.FromResult(false);
+
+    /// <summary>
+    /// Physically erases a user's isolated upload directory under uploads/users/{sanitizedUserId}/ for DPDPA 2023 self-service erasure.
+    /// </summary>
+    Task<bool> DeleteUserDirectoryAsync(string userId, CancellationToken ct = default);
 }
