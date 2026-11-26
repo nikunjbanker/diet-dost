@@ -304,6 +304,34 @@ public sealed class PhotoRetentionCleanupServiceTests : IDisposable
         public Task<List<T>> FindAsync(Expression<Func<T, bool>> predicate, CancellationToken ct = default)
             => Task.FromResult(Items.Where(predicate.Compile()).ToList());
 
+        public Task<List<T>> FindAsync(QuerySpec<T> spec, CancellationToken ct = default)
+        {
+            IEnumerable<T> query = Items;
+            if (spec.Filter is not null) query = query.Where(spec.Filter.Compile());
+            if (spec.OrderBy is not null)
+            {
+                var keySelector = spec.OrderBy.Compile();
+                query = spec.Descending ? query.OrderByDescending(keySelector) : query.OrderBy(keySelector);
+            }
+            if (spec.Skip.HasValue) query = query.Skip(spec.Skip.Value);
+            if (spec.Take.HasValue) query = query.Take(spec.Take.Value);
+            return Task.FromResult(query.ToList());
+        }
+
+        public Task<List<TResult>> ProjectAsync<TResult>(QuerySpec<T> spec, Expression<Func<T, TResult>> selector, CancellationToken ct = default)
+        {
+            IEnumerable<T> query = Items;
+            if (spec.Filter is not null) query = query.Where(spec.Filter.Compile());
+            if (spec.OrderBy is not null)
+            {
+                var keySelector = spec.OrderBy.Compile();
+                query = spec.Descending ? query.OrderByDescending(keySelector) : query.OrderBy(keySelector);
+            }
+            if (spec.Skip.HasValue) query = query.Skip(spec.Skip.Value);
+            if (spec.Take.HasValue) query = query.Take(spec.Take.Value);
+            return Task.FromResult(query.Select(selector.Compile()).ToList());
+        }
+
         public Task<T?> FirstOrDefaultAsync(Expression<Func<T, bool>> predicate, CancellationToken ct = default)
             => Task.FromResult(Items.FirstOrDefault(predicate.Compile()));
 
@@ -314,6 +342,9 @@ public sealed class PhotoRetentionCleanupServiceTests : IDisposable
             => Task.FromResult(Items.Count(predicate.Compile()));
 
         public Task<List<T>> FindDeletedAsync(Expression<Func<T, bool>>? predicate = null, CancellationToken ct = default)
+            => Task.FromResult(new List<T>());
+
+        public Task<List<T>> FindDeletedAsync(QuerySpec<T> spec, CancellationToken ct = default)
             => Task.FromResult(new List<T>());
 
         public IQueryable<T> Query() => Items.AsQueryable();
