@@ -1,9 +1,9 @@
 {
   "version": "1.0.0",
-  "generatedAt": "2026-12-30T13:47:30.985823+00:00",
-  "totalAdrs": 156,
+  "generatedAt": "2026-12-30T13:47:47.202863+00:00",
+  "totalAdrs": 157,
   "categoryCounts": {
-    "architecture": 53,
+    "architecture": 54,
     "security": 27,
     "devops": 42,
     "presentation": 21,
@@ -1869,6 +1869,18 @@
       "subsystem": "Architecture",
       "filename": "ADR-20261126-191-documentdb-specialized-ports-cas-and-fail-closed-removal.md",
       "relativePath": "docs/adr/architecture/ADR-20261126-191-documentdb-specialized-ports-cas-and-fail-closed-removal.md"
+    },
+    {
+      "id": "ADR-192",
+      "number": 192,
+      "title": "DocumentDB PascalCase 13-Collection Indexes, TTLs, and DataMigrator Aggregate Parity",
+      "category": "architecture",
+      "status": "ACCEPTED",
+      "changeType": "[ARCHITECTURE]",
+      "date": "2026-11-26",
+      "subsystem": "Architecture",
+      "filename": "ADR-20261126-192-documentdb-pascalcase-indexes-ttls-and-datamigrator.md",
+      "relativePath": "docs/adr/architecture/ADR-20261126-192-documentdb-pascalcase-indexes-ttls-and-datamigrator.md"
     },
     {
       "id": "ADR-195",
