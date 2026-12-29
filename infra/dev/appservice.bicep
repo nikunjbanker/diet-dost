@@ -71,6 +71,7 @@ param photoRetentionDryRun bool = true
 // ------------------------------------------------------------------------------
 // 1. App Service Plan - Linux Free (F1)
 // ------------------------------------------------------------------------------
+// checkov:skip=CKV_AZURE_225: Zone redundancy is unsupported on App Service Free (F1) SKU.
 resource appServicePlan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: planName
   location: location
@@ -93,6 +94,10 @@ resource appServicePlan 'Microsoft.Web/serverfarms@2023-12-01' = {
 // ------------------------------------------------------------------------------
 // 2. Linux Web App (Custom Container from Public GHCR)
 // ------------------------------------------------------------------------------
+// checkov:skip=CKV_AZURE_17: Incoming client certificates would block browser/PWA clients; origin auth uses X-Origin-Verify header.
+// checkov:skip=CKV_AZURE_16: EasyAuth AAD is not used; application enforces dual JWT Bearer + HttpOnly Cookie auth.
+// checkov:skip=CKV_AZURE_222: Public network access cannot be disabled on App Service Free (F1) SKU (no Private Endpoints/VNet).
+// checkov:skip=CKV_AZURE_71: Managed Identity is unsupported on App Service Free (F1) SKU.
 resource webApp 'Microsoft.Web/sites@2023-12-01' = {
   name: appName
   location: location
