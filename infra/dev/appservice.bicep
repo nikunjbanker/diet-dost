@@ -97,11 +97,13 @@ resource appServicePlan 'Microsoft.Web/serverfarms@2023-12-01' = {
 // checkov:skip=CKV_AZURE_17: Incoming client certificates would block browser/PWA clients; origin auth uses X-Origin-Verify header.
 // checkov:skip=CKV_AZURE_16: EasyAuth AAD is not used; application enforces dual JWT Bearer + HttpOnly Cookie auth.
 // checkov:skip=CKV_AZURE_222: Public network access cannot be disabled on App Service Free (F1) SKU (no Private Endpoints/VNet).
-// checkov:skip=CKV_AZURE_71: Managed Identity is unsupported on App Service Free (F1) SKU.
 resource webApp 'Microsoft.Web/sites@2023-12-01' = {
   name: appName
   location: location
   kind: 'app,linux,container'
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     serverFarmId: appServicePlan.id
     httpsOnly: true
