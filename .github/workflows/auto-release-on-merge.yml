@@ -204,7 +204,9 @@ jobs:
             -f provisionInfra=true `
             -f enableCustomDomain=true `
             -f allowDemoUsers=true `
-            -f databaseProvider=$dbProvider
+            -f databaseProvider=$dbProvider `
+            -f hostingTarget=aca-free `
+            -f containerRegistry=ghcr
 
           Write-Host "Waiting for workflow run to register on GitHub..."
           $runId = $null

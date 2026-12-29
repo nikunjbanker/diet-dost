@@ -7,65 +7,65 @@ graph TD
 %% License v3.0 only" or the "Server Side Public License, v 1".
 %%
 
-    subgraph External_Traffic ["1. External Client & Direct ACA Ingress Layer"]
-        Client(["End User / Mobile PWA / Browser Client"]) -->|Direct HTTPS 443| DNS["Custom Domain: dev.diet-dost.in<br/>Direct CNAME + TXT Verification"]
-        DNS -->|Direct TLS 1.3 Traffic| ACA_Ingress["Azure Container Apps Built-in Managed Envoy Ingress<br/>Free Managed TLS 1.3 Certificate (SNI Bound)<br/>IP Security Restrictions (Configurable)"]
+    subgraph External_Traffic ["1. External Client & Zero-Cost Edge / Ingress Layer"]
+        Client(["End User / Mobile PWA / Browser Client"]) -->|Direct HTTPS 443| DNS["Custom Domain: dev.diet-dost.in<br/>Hostinger DNS Direct (or Cloudflare Free + 15yr Origin CA)"]
+        DNS -->|TLS 1.3 + Optional Cloudflare CIDRs Filter| ACA_Ingress["ACA Built-in Managed Envoy Ingress<br/>Free Managed TLS 1.3 or Cloudflare Origin CA<br/>IP Security Restrictions + X-Origin-Verify"]
     end
 
-    subgraph VNet_Perimeter ["2. Azure Virtual Network Perimeter (10.0.0.0/16)"]
-        subgraph NSG_Boundary ["Network Security Group: nsg-dietdost-dev (Checkov CKV_AZURE_9 & Zero-Trust Catch-All)"]
-            NSG_In["Stateful Inbound Firewall<br/>• 100: Allow HTTPS (443)<br/>• Port 80 Restricted (CKV_AZURE_160)<br/>• 110: Allow AzureLoadBalancer Probes<br/>• 120: Allow VNet Internal Traffic<br/>• 4000: DENY ALL OTHER INBOUND"]
-            NSG_Out["Stateful Outbound Firewall<br/>• 100: Allow Storage SMB (445)<br/>• 110: Allow AzureCloud HTTPS / ACR (443)<br/>• 120: Allow DNS (53) & 130: Allow NTP (123)<br/>• 140: Allow Internet HTTPS (443) for Gemini AI<br/>• 150: Allow VNet Internal Traffic<br/>• 4000: DENY ALL OTHER OUTBOUND"]
-        end
-
-        subgraph ACA_Subnet ["Delegated Subnet: snet-aca-infra (10.0.0.0/23)"]
-            ACA_Env["ACA Managed Environment: cae-dietdost-dev<br/>Service Endpoints: Microsoft.Storage, Microsoft.KeyVault"]
-            
-            subgraph Workload_Container ["Diet-Dost Web Gateway & Mobile BFF Workload"]
-                AppContainer["WebGateway Container (.NET 11 Runtime)<br/>Target Port: 8080<br/>Single Replica Invariant: min=1, max=1<br/>Probes: /healthz & /ready"]
-            end
-        end
+    subgraph Hosting_Profiles ["2. Backward-Compatible Hosting Profiles (Default: Hardened aca-free)"]
+        ACA_Env["ACA Consumption Environment: cae-dietdost-dev<br/>Default aca-free: NO VNet (₹0 LB / ₹0 Static IP)<br/>Legacy aca-standard: snet-aca-infra + nsg-dietdost-dev (CKV_AZURE_9, CKV_AZURE_160)"]
+        AppContainer["WebGateway Container (.NET 11, Non-Root UID 1654)<br/>Target Port: 8080 | Scale-to-Zero: min=0, max=1<br/>0.5 vCPU / 1.0 GiB | Probes: /healthz & /ready<br/>PhotoRetentionCleanupService (90d+7d < Premium)"]
+        AppServiceF1["Optional Backup: infra/<env>/appservice.bicep<br/>Linux F1 Free (60 CPU-min/day, /home 1 GB)<br/>Cloudflare Origin Rule + X-Origin-Verify"]
+        ACA_Env --> AppContainer
     end
 
-    subgraph Container_Image_Delivery ["3. Secure OCI Image Registry & Ingestion"]
-        ACR["Azure Container Registry (Basic SKU)<br/>crdost${environment}*<br/>Admin User: Disabled (Zero Static Creds)"]
-        CICD["GitHub Actions CI/CD (Podman 5.7.0)<br/>Builds Containerfile & Pushes via az acr token"]
+    subgraph Container_Image_Delivery ["3. Zero-Cost Supply-Chain Image Delivery"]
+        GHCR["GitHub Container Registry (Public, ₹0/mo)<br/>ghcr.io/nikunjbanker/diet-dost-web@sha256<br/>Build Provenance Attestation | No Dev Config"]
+        ACR["Optional Legacy ACR (aca-standard only)<br/>crdost${environment}* | AcrPull MI"]
+        CICD["GitHub Actions CI/CD (Podman + Pinned Trivy 0.75.0)<br/>Fail-Closed Secrets & Digest Pinning"]
     end
 
     subgraph Data_Storage ["4. Encrypted Cloud Persistence Layer"]
-        StorageAcc["Azure Storage Account: stgdost${environment}* (Standard_LRS)<br/>VNet Firewall: Deny Default + VNet Subnet Rule"]
-        FileServices["Azure Files SMB 3.1.1 Service<br/>• AES-128-GCM / AES-256-GCM Channel Encryption<br/>• 7-Day File Share Soft-Delete Policy"]
-        FileShare["SMB Share: dietdost-data-${environment}<br/>• diet_dost.db (SQLite ACID Single-Writer)<br/>• wwwroot/uploads/ (Meal & Progress Photos)"]
+        DocDB["Azure DocumentDB Free Tier (32 GB Lifetime Free)<br/>Primary Database | Least-Privilege DB User"]
+        StorageAcc["Azure Storage Account: stgdost${environment}* (Standard_LRS)<br/>~31 MB | SMB 3.1.1 Enforced (AES-128/256-GCM)<br/>7-Day File Share Soft-Delete"]
+        FileServices["Azure Files SMB 3.1.1 Service<br/>• dietdost-data-${environment}<br/>• /uploads/users/ (90d Retention < Premium)<br/>• /keys (Key Vault-Wrapped DP Keys)"]
     end
 
     subgraph Security_Identity ["5. Identity & Secrets Management"]
-        MI["User-Assigned Managed Identity<br/>id-dietdost-dev<br/>Zero Hardcoded Credentials"]
-        KV["Azure Key Vault: kvdost${environment}* (Standard)<br/>• RBAC Authorization<br/>• Purge Protection & 7-Day Soft Delete<br/>• Network ACLs: VNet Subnet Rule"]
+        MI["User-Assigned Managed Identity<br/>id-dietdost-dev<br/>Roles: Secrets User + Crypto User + Monitoring Publisher"]
+        KV["Azure Key Vault: kvdost${environment}* (Standard)<br/>• RBAC + Purge Protection + 90-Day Soft Delete<br/>• RSA dataprotection-key (Zero Fixed Fee)<br/>• Optional ipRules / VNet Rule"]
     end
 
-    subgraph Monitoring_Alerts ["6. Observability & Threat Detection"]
-        LogAnalytics["Azure Log Analytics Workspace<br/>log-dietdost-dev (PerGB2018 / 30-Day Retention)"]
-        AppInsights["Azure Application Insights (Workspace-based)<br/>appi-dietdost-dev<br/>• DisableLocalAuth: true (Entra ID Only)<br/>• Role: Monitoring Metrics Publisher<br/>• Telemetry Scope: Application Logs & Exceptions Only"]
-        DiagKV["Key Vault Diagnostic Settings<br/>diag-kv-dev<br/>Streams AuditEvent & AllMetrics"]
-        AlertKV["Azure Monitor Metric Alert<br/>alert-kv-unauthorized-dev<br/>Severity 1: 401/403 Spikes > 5 in 5m"]
+    subgraph Monitoring_Alerts ["6. Observability, Cost Guardrails & Threat Detection"]
+        LogAnalytics["Azure Log Analytics Workspace<br/>log-dietdost-dev (Daily Cap: 0.15 GB/day < 5 GB/mo Free)"]
+        AppInsights["Azure Application Insights (Workspace-based)<br/>appi-dietdost-dev | DisableLocalAuth: true"]
+        DiagKV["Key Vault Diagnostic Settings (diag-kv-dev)"]
+        AlertKV["Metric Alerts: 401/403 Spikes & Secret Changes"]
+        Budget["Azure Monthly Budget Alert (20% / 50% / 100%)"]
     end
 
-    %% Ingress & Traffic Flows
+    %% Ingress & Persistence Flows
     ACA_Ingress --> AppContainer
-    AppContainer -->|"SMB 3.1.1 Encrypted Mount: /app/data"| FileShare
-    StorageAcc --> FileServices --> FileShare
+    DNS -.->|Option B Backup| AppServiceF1
+    AppContainer -->|"MongoDB TLS (27017)"| DocDB
+    AppServiceF1 -.->|"MongoDB TLS (27017)"| DocDB
+    AppContainer -->|"SMB 3.1.1 Encrypted Mount: /app/data"| FileServices
+    StorageAcc --> FileServices
 
     %% Image Delivery & Registry Flows
-    CICD -->|Podman Push via Temporary OAuth Token| ACR
-    ACR -->|Secure OCI Image Pull via Port 443| AppContainer
+    CICD -->|Digest Push + Attestation| GHCR
+    GHCR -->|Public Digest Pull| AppContainer
+    GHCR -.->|Public Digest Pull| AppServiceF1
+    CICD -.->|Legacy aca-standard| ACR
+    ACR -.->|AcrPull MI| AppContainer
     AppContainer -.->|Assigned Identity| MI
-    MI -.->|"Role: AcrPull (7f951dda...)"| ACR
+    MI -.->|"AcrPull (aca-standard)"| ACR
 
-    %% Secrets & Telemetry Flows
-    MI -.->|"Role: Key Vault Secrets User"| KV
-    MI -.->|"Role: Monitoring Metrics Publisher"| AppInsights
-    AppContainer -.->|"Secret Resolution: Jwt--Key & AI API Keys"| KV
-    AppContainer -.->|"App Logs & Exceptions Only (Entra ID DefaultAzureCredential)"| AppInsights
-    AppInsights -.->|Workspace Data Store| LogAnalytics
-    KV -.->|"Diagnostic Stream: AuditEvent"| DiagKV -.-> LogAnalytics
-    KV -.->|"ServiceApiResult Metrics"| AlertKV
+    %% Secrets, DP Key Wrap & Telemetry Flows
+    MI -.->|"Key Vault Secrets User + Crypto User"| KV
+    MI -.->|"Monitoring Metrics Publisher"| AppInsights
+    AppContainer -.->|"KV Secret Refs + DP Key Wrap"| KV
+    AppContainer -.->|"App Logs & Exceptions (Entra ID)"| AppInsights
+    AppInsights -.->|Capped Store| LogAnalytics
+    KV -.->|"AuditEvent & Metrics"| DiagKV -.-> LogAnalytics
+    KV -.->|"ServiceApiResult / ServiceApiHit"| AlertKV

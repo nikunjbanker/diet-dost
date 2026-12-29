@@ -625,6 +625,7 @@ public class AzureSqlTargetWriter : IDisposable
                     [AllowPhotoCompare] BIT NOT NULL,
                     [AllowDataExport] BIT NOT NULL,
                     [AnalyticsHistoryDays] INT NOT NULL,
+                    [PhotoRetentionDays] INT NOT NULL DEFAULT 90,
                     [Description] NVARCHAR(MAX) NOT NULL,
                     [UpdatedAtUtc] DATETIME2 NOT NULL,
                     [UpdatedByUserId] NVARCHAR(450) NULL

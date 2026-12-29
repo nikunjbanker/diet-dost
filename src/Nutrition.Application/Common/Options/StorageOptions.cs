@@ -16,4 +16,35 @@ public sealed class StorageOptions
     public const string SectionName = "Storage";
 
     public string WebRootPath { get; set; } = string.Empty;
+
+    public PhotoRetentionOptions PhotoRetention { get; set; } = new();
+}
+
+/// <summary>
+/// Options controlling automated tier-based photo retention cleanup for tiers below Premium.
+/// </summary>
+public sealed class PhotoRetentionOptions
+{
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// When true, logs eligible candidates without deleting files or clearing database references.
+    /// Recommended true for the initial 7 days after rollout.
+    /// </summary>
+    public bool DryRun { get; set; } = true;
+
+    /// <summary>
+    /// Extra buffer days after tier retention expiration before physical removal
+    /// (protects users from accidental/temporary subscription downgrades).
+    /// </summary>
+    public int GracePeriodDays { get; set; } = 7;
+
+    /// <summary>
+    /// Maximum number of physical files deleted per execution cycle to cap cold-start CPU/IO bursts.
+    /// </summary>
+    public int MaxFilesPerRun { get; set; } = 100;
+
+    public int CheckIntervalHours { get; set; } = 24;
+
+    public int InitialDelayMinutes { get; set; } = 5;
 }

@@ -372,5 +372,107 @@ public class SecurityEnvironmentAndHeaderTests
         Assert.Contains("minimum 75% threshold", agentsContent);
         Assert.Contains("minimum 70% threshold", agentsContent);
     }
+
+    [Fact]
+    public async Task HostGating_Production_AllowsAzureWebsites_OnlyWhenDemoUsersEnabled()
+    {
+        var env = new TestHostEnvironment { EnvironmentName = Environments.Production };
+        var demoConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Security:AllowDemoUsers"] = "true" })
+            .Build();
+
+        var demoMiddleware = new HostGatingMiddleware(ctx =>
+        {
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            return Task.CompletedTask;
+        }, env, demoConfig);
+
+        var ctxAllowed = new DefaultHttpContext();
+        ctxAllowed.Request.Host = new HostString("app-dietdost-web-dev.azurewebsites.net");
+        ctxAllowed.Request.Path = "/api/test";
+        await demoMiddleware.InvokeAsync(ctxAllowed);
+        Assert.Equal(StatusCodes.Status200OK, ctxAllowed.Response.StatusCode);
+
+        var prodMiddleware = new HostGatingMiddleware(ctx =>
+        {
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            return Task.CompletedTask;
+        }, env);
+
+        var ctxBlocked = new DefaultHttpContext();
+        ctxBlocked.Request.Host = new HostString("app-dietdost-web-dev.azurewebsites.net");
+        ctxBlocked.Request.Path = "/api/test";
+        ctxBlocked.Response.Body = new MemoryStream();
+        await prodMiddleware.InvokeAsync(ctxBlocked);
+        Assert.Equal(StatusCodes.Status403Forbidden, ctxBlocked.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task HostGating_Production_Enforces_OriginVerifySecret_WhenConfigured()
+    {
+        var env = new TestHostEnvironment { EnvironmentName = Environments.Production };
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:AllowDemoUsers"] = "true",
+                ["Security:OriginVerifySecret"] = "s3cr3t-edge-origin-verify-value-32chars"
+            })
+            .Build();
+
+        var middleware = new HostGatingMiddleware(ctx =>
+        {
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            return Task.CompletedTask;
+        }, env, config);
+
+        // Missing header blocked
+        var ctxMissing = new DefaultHttpContext();
+        ctxMissing.Request.Host = new HostString("dev.diet-dost.in");
+        ctxMissing.Request.Path = "/api/test";
+        ctxMissing.Response.Body = new MemoryStream();
+        await middleware.InvokeAsync(ctxMissing);
+        Assert.Equal(StatusCodes.Status403Forbidden, ctxMissing.Response.StatusCode);
+
+        // Wrong header blocked
+        var ctxWrong = new DefaultHttpContext();
+        ctxWrong.Request.Host = new HostString("dev.diet-dost.in");
+        ctxWrong.Request.Path = "/api/test";
+        ctxWrong.Request.Headers["X-Origin-Verify"] = "wrong-secret";
+        ctxWrong.Response.Body = new MemoryStream();
+        await middleware.InvokeAsync(ctxWrong);
+        Assert.Equal(StatusCodes.Status403Forbidden, ctxWrong.Response.StatusCode);
+
+        // Matching header allowed
+        var ctxValid = new DefaultHttpContext();
+        ctxValid.Request.Host = new HostString("dev.diet-dost.in");
+        ctxValid.Request.Path = "/api/test";
+        ctxValid.Request.Headers["X-Origin-Verify"] = "s3cr3t-edge-origin-verify-value-32chars";
+        await middleware.InvokeAsync(ctxValid);
+        Assert.Equal(StatusCodes.Status200OK, ctxValid.Response.StatusCode);
+
+        // Health probe exempt
+        var ctxHealth = new DefaultHttpContext();
+        ctxHealth.Request.Host = new HostString("10.0.0.5");
+        ctxHealth.Request.Path = "/healthz";
+        await middleware.InvokeAsync(ctxHealth);
+        Assert.Equal(StatusCodes.Status200OK, ctxHealth.Response.StatusCode);
+    }
+
+    [Fact]
+    public void ValidateRequiredDeployedSecrets_FailsClosed_WhenSuperAdminPasswordMissing_InProduction()
+    {
+        var env = new TestHostEnvironment { EnvironmentName = Environments.Production };
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "A_Very_Strong_Random_Test_Key_At_Least_32_Bytes_Long!",
+                ["Auth:SuperAdminEmail"] = "admin@example.com"
+            })
+            .Build();
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Nutrition.WebGateway.Extensions.ConfigurationExtensions.ValidateRequiredDeployedSecrets(config, env));
+        Assert.Contains("Auth:SuperAdminPassword", ex.Message);
+    }
 }
 

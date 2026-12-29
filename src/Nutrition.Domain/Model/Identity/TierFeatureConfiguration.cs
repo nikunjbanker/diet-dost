@@ -42,6 +42,13 @@ public class TierFeatureConfiguration
     public int AnalyticsHistoryDays { get; set; }
 
     /// <summary>
+    /// Maximum days user-uploaded photos (meals and progress) are retained in storage.
+    /// -1 denotes unlimited retention (Premium and SuperAdmin).
+    /// 0 denotes unset legacy record (resolved via GetDefaultPhotoRetentionDays).
+    /// </summary>
+    public int PhotoRetentionDays { get; set; } = 90;
+
+    /// <summary>
     /// Human-readable description of this tier's entitlements.
     /// </summary>
     public string Description { get; set; } = string.Empty;
@@ -65,7 +72,8 @@ public class TierFeatureConfiguration
                 AllowPhotoCompare = false,
                 AllowDataExport = false,
                 AnalyticsHistoryDays = 7,
-                Description = "Free Tier: 1 AI detection/day, manual logging, 7-day history.",
+                PhotoRetentionDays = 90,
+                Description = "Free Tier: 1 AI detection/day, manual logging, 7-day history, 90-day photo retention.",
                 UpdatedAtUtc = now
             },
             new()
@@ -76,7 +84,8 @@ public class TierFeatureConfiguration
                 AllowPhotoCompare = false,
                 AllowDataExport = false,
                 AnalyticsHistoryDays = 30,
-                Description = "Basic Tier: 7 AI detections/day, 30-day analytics history.",
+                PhotoRetentionDays = 90,
+                Description = "Basic Tier: 7 AI detections/day, 30-day analytics history, 90-day photo retention.",
                 UpdatedAtUtc = now
             },
             new()
@@ -87,7 +96,8 @@ public class TierFeatureConfiguration
                 AllowPhotoCompare = true,
                 AllowDataExport = true,
                 AnalyticsHistoryDays = 365,
-                Description = "Premium Tier: 30 AI detections/day, visual photo compare, Excel export, 365-day history.",
+                PhotoRetentionDays = -1,
+                Description = "Premium Tier: 30 AI detections/day, visual photo compare, Excel export, 365-day history, unlimited photo retention.",
                 UpdatedAtUtc = now
             },
             new()
@@ -98,11 +108,19 @@ public class TierFeatureConfiguration
                 AllowPhotoCompare = true,
                 AllowDataExport = true,
                 AnalyticsHistoryDays = 365,
-                Description = "SuperAdmin / God User: Unlimited AI detections, all features enabled, user & tier administration.",
+                PhotoRetentionDays = -1,
+                Description = "SuperAdmin / God User: Unlimited AI detections, all features enabled, user & tier administration, unlimited photo retention.",
                 UpdatedAtUtc = now
             }
         };
     }
+
+    /// <summary>
+    /// Returns the default photo retention period in days (-1 = unlimited).
+    /// Tiers below Premium default to 90 days.
+    /// </summary>
+    public static int GetDefaultPhotoRetentionDays(UserTier tier) =>
+        tier is UserTier.Premium or UserTier.SuperAdmin ? -1 : 90;
 
     /// <summary>
     /// Returns the default tier configuration for a specific tier.
@@ -117,6 +135,7 @@ public class TierFeatureConfiguration
             AllowPhotoCompare = tier is UserTier.Premium or UserTier.SuperAdmin,
             AllowDataExport = tier is UserTier.Premium or UserTier.SuperAdmin,
             AnalyticsHistoryDays = tier is UserTier.Premium or UserTier.SuperAdmin ? 365 : 7,
+            PhotoRetentionDays = GetDefaultPhotoRetentionDays(tier),
             Description = $"{tier} Tier Configuration"
         };
     }

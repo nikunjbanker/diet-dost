@@ -46,15 +46,41 @@ param acaSubnetName string = 'snet-aca-infra'
 @secure()
 param geminiApiKey string = ''
 
+@description('Hosting cost profile: aca-free (default zero-cost No-VNet ACA), appservice-free (Linux F1 backup), or aca-standard (legacy VNet + ACR + LB).')
+@allowed([
+  'aca-free'
+  'appservice-free'
+  'aca-standard'
+])
+param hostingTarget string = 'aca-free'
+
+@description('Provision VNet, NSG, and VNet-inject ACA (automatically true for aca-standard).')
+param enableVnet bool = false
+
+@description('Provision Azure Container Registry Basic SKU (automatically true for aca-standard).')
+param enableAcr bool = false
+
+@description('Provision Azure Storage Account and Azure Files SMB share (default true for photos & DP keys).')
+param enableStorage bool = true
+
+@description('Minimum ACA replicas (0 = scale-to-zero free grant).')
+param minReplicas int = 0
+
+@description('CPU allocation per ACA replica.')
+param cpu string = '0.5'
+
+@description('Memory allocation per ACA replica.')
+param memory string = '1.0Gi'
+
 @description('Database persistence provider (Sqlite, AzureSql, SqlServer, DocumentDb).')
-param databaseProvider string = 'AzureSql'
+param databaseProvider string = 'DocumentDb'
 
 @description('Optional Azure SQL Connection String (for Managed Identity or SQL auth).')
 @secure()
 param azureSqlConnectionString string = ''
 
-@description('Flag indicating whether Azure SQL Serverless Free Tier database should be provisioned (default true for AzureSql database provider).')
-param deployAzureSql bool = true
+@description('Flag indicating whether Azure SQL Serverless Free Tier database should be provisioned.')
+param deployAzureSql bool = false
 
 @description('Optional explicit name for Azure SQL Server. If omitted, a unique name is derived.')
 param sqlServerName string = ''
@@ -67,7 +93,7 @@ param sqlAdminLogin string = 'sqladmin'
 param sqlAdminPassword string = ''
 
 @description('Flag indicating whether Azure DocumentDB (Free Tier - 32 GB dedicated storage) should be provisioned.')
-param deployDocumentDb bool = false
+param deployDocumentDb bool = true
 
 @description('Optional explicit name for Azure DocumentDB cluster. If omitted, a unique name is derived.')
 param documentDbClusterName string = ''
@@ -86,7 +112,7 @@ param documentDbConnectionString string = ''
 @description('Optional client IP address of local developer workstation to permit through SQL Server and DocumentDB firewall.')
 param allowedClientIp string = ''
 
-// 1. Foundation Infrastructure (VNet, Storage, SMB File Share, Log Analytics, ACA Environment, ACR)
+// 1. Foundation Infrastructure (Storage SMB 3.1.1, Log Analytics Cap, Key Vault, Identity, Optional VNet/ACR)
 module foundation 'infra.bicep' = {
   name: 'foundation-deployment'
   params: {
@@ -96,6 +122,10 @@ module foundation 'infra.bicep' = {
     acrName: acrName
     keyVaultName: keyVaultName
     acaSubnetName: acaSubnetName
+    hostingTarget: hostingTarget
+    enableVnet: enableVnet
+    enableAcr: enableAcr
+    enableStorage: enableStorage
     deployAzureSql: deployAzureSql
     sqlServerName: sqlServerName
     sqlAdminLogin: sqlAdminLogin
@@ -108,8 +138,8 @@ module foundation 'infra.bicep' = {
   }
 }
 
-// 2. Application Workload (Container App + SMB Volume Mount + Single Replica + Ingress)
-module workload 'app.bicep' = {
+// 2. Application Workload (ACA Consumption Default)
+module workload 'app.bicep' = if (hostingTarget != 'appservice-free') {
   name: 'workload-deployment'
   params: {
     environment: environment
@@ -120,9 +150,15 @@ module workload 'app.bicep' = {
     customDomain: customDomain
     enableCustomDomain: enableCustomDomain
     allowDemoUsers: allowDemoUsers
-    storageMountName: foundation.outputs.storageMountName
+    minReplicas: hostingTarget == 'aca-standard' ? max(minReplicas, 1) : minReplicas
+    cpu: cpu
+    memory: memory
+    enableStorageMount: enableStorage || hostingTarget == 'aca-standard'
+    enableRegistryAuth: enableAcr || hostingTarget == 'aca-standard'
+    storageMountName: !empty(foundation.outputs.storageMountName) ? foundation.outputs.storageMountName : 'dietdoststorage'
     geminiApiKey: geminiApiKey
     keyVaultUri: foundation.outputs.keyVaultUri
+    dataProtectionKeyVaultKeyUri: foundation.outputs.dataProtectionKeyUri
     managedIdentityId: foundation.outputs.managedIdentityId
     managedIdentityClientId: foundation.outputs.managedIdentityClientId
     appInsightsConnectionString: foundation.outputs.appInsightsConnectionString
@@ -132,14 +168,30 @@ module workload 'app.bicep' = {
   }
 }
 
+// 2b. Optional App Service Free (F1 Linux) Workload
+module appServiceWorkload 'appservice.bicep' = if (hostingTarget == 'appservice-free') {
+  name: 'appservice-workload-deployment'
+  params: {
+    environment: environment
+    location: location
+    appName: appName
+    containerImage: containerImage
+    allowDemoUsers: allowDemoUsers
+    databaseProvider: databaseProvider
+    documentDbConnectionString: documentDbConnectionString
+    azureSqlConnectionString: azureSqlConnectionString
+    geminiApiKey: geminiApiKey
+  }
+}
+
 // Outputs
-output appFqdn string = workload.outputs.appFqdn
+output appFqdn string = workload.?outputs.appFqdn ?? (appServiceWorkload.?outputs.defaultHostName ?? '')
 output customDomainVerificationId string = foundation.outputs.customDomainVerificationId
 output staticIp string = foundation.outputs.staticIp
 output storageAccountName string = foundation.outputs.storageAccountName
 output fileShareName string = foundation.outputs.fileShareName
 output acaEnvironmentName string = foundation.outputs.acaEnvironmentName
-output containerAppName string = workload.outputs.containerAppName
+output containerAppName string = workload.?outputs.containerAppName ?? (appServiceWorkload.?outputs.webAppName ?? '')
 output acrName string = foundation.outputs.acrName
 output acrLoginServer string = foundation.outputs.acrLoginServer
 output keyVaultName string = foundation.outputs.keyVaultName

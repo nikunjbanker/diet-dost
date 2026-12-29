@@ -47,7 +47,8 @@ public record UpdateTierConfigRequest(
     bool AllowPhotoCompare,
     bool AllowDataExport,
     int AnalyticsHistoryDays,
-    string Description
+    string Description,
+    int? PhotoRetentionDays = null
 );
 
 /// <summary>
@@ -305,7 +306,8 @@ public class AdminController : ControllerBase
             request.AnalyticsHistoryDays,
             request.Description,
             adminUserId,
-            currentRole
+            currentRole,
+            request.PhotoRetentionDays
         );
 
         var result = await _dispatcher.SendAsync(command, ct);

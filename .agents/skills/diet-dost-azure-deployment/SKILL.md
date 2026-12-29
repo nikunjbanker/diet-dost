@@ -613,3 +613,22 @@ Whenever making architectural, deployment, or infrastructure changes:
    pwsh -File scripts/sync-adr-index.ps1
    ```
 3. Verify `docs/adr/index.json` and `docs/adr/README.md` are updated with 0 errors.
+
+---
+
+## 11. Hardened Zero-Cost Deployment Profiles (ADR-195)
+
+To eliminate fixed Load Balancer (`capp-svc-lb`), Static Public IPv4 (`capp-svc-lb-ip`), ACR Basic, and 24/7 idle ACA charges while maintaining 100% backward compatibility with `aca-standard`, `AzureSql`, and `Sqlite`:
+
+| Profile (`hostingTarget`) | Network / LB / Static IP | Image Registry | Compute & Scale | Storage (`/app/data`) | Custom Domain & TLS |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`aca-free` (Default)** | No VNet (₹0 LB / ₹0 Static IP) | Public `ghcr.io` (`@sha256:` digest + provenance attestation) | Consumption, `minReplicas: 0`, `maxReplicas: 1`, `0.5 vCPU / 1.0Gi` | Azure Files `SMB3.1.1` (`AES-128/256-GCM`), ~31 MB | Hostinger direct Managed TLS 1.3 (or Cloudflare Free + 15-yr Origin CA + `ipSecurityRestrictions`) |
+| **`appservice-free` (Backup)** | No VNet (`infra/<env>/appservice.bicep`) | Public `ghcr.io` (`@sha256:` digest) | Linux `F1` Free (`60 CPU-min/day`, `1 GB RAM`, no Managed Identity) | Persistent `/home` (1 GB free) | Cloudflare Free Proxy + `SSL: Full (Strict)` + Origin Rule + `X-Origin-Verify` |
+| **`aca-standard` (Legacy)** | VNet `snet-aca-infra` + NSG (paid LB/IP) | ACR Basic (`AcrPull` MI) | Consumption `minReplicas: 1` | Azure Files `SMB3.1.1` (`defaultAction: Deny`) | Native Managed TLS 1.3 |
+
+### Zero-Cost Security Guardrails
+1. **Explicit SMB 3.1.1 Encryption**: `infra/<env>/infra.bicep` configures `versions: 'SMB3.1.1'`, `channelEncryption: 'AES-128-GCM;AES-256-GCM'`, `kerberosTicketEncryption: 'AES-256'`, `authenticationMethods: 'NTLMv2;Kerberos'`.
+2. **Non-Root Public Container**: `Containerfile` runs as `USER $APP_UID` (`1654`), omits `chmod -R 777`, and strips `appsettings.Development.json`.
+3. **Fail-Closed Secrets & Digest Pinning**: `azure-app-deploy.yml` requires `JWT_KEY`, `SUPER_ADMIN_EMAIL`, and `SUPER_ADMIN_PASSWORD` secrets (zero hardcoded fallbacks), deploys immutable `@sha256:` digests, pins Trivy `0.75.0` with SHA-256 checksums, and attaches `actions/attest-build-provenance`.
+4. **Data Protection & Key Vault Hardening**: `softDeleteRetentionInDays: 90`, `ProtectKeysWithAzureKeyVault` via `Key Vault Crypto User` role, `alert-kv-secret-changes-${environment}`, Log Analytics `dailyQuotaGb: 0.15`, and optional monthly `Microsoft.Consumption/budgets` alert.
+5. **Tier-Aware 90-Day Photo Retention**: `PhotoRetentionCleanupService` purges `/uploads/users/{userId}/*` older than `PhotoRetentionDays` (`90` for `Free`/`Basic`, `-1` unlimited for `Premium`/`SuperAdmin`) + `7`-day grace period (`DryRun = true` initially, max `100` files/run, owner-scoped path + reparse-point check). `DeletePhotoAsync` preserves zero-physical-delete semantics for single-item soft deletes.
