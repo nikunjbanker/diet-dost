@@ -92,6 +92,9 @@ public class TierConfigurationService : ITierConfigurationService
             existing.AllowPhotoCompare = configuration.AllowPhotoCompare;
             existing.AllowDataExport = configuration.AllowDataExport;
             existing.AnalyticsHistoryDays = configuration.AnalyticsHistoryDays;
+            existing.PhotoRetentionDays = configuration.PhotoRetentionDays != 0
+                ? configuration.PhotoRetentionDays
+                : TierFeatureConfiguration.GetDefaultPhotoRetentionDays(configuration.Tier);
             existing.Description = configuration.Description;
             existing.UpdatedAtUtc = DateTime.UtcNow;
             existing.UpdatedByUserId = configuration.UpdatedByUserId;

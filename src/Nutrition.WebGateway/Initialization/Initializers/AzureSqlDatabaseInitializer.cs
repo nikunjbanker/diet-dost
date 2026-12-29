@@ -231,6 +231,7 @@ public sealed class AzureSqlDatabaseInitializer : IDatabaseInitializer
                     [AllowPhotoCompare] BIT NOT NULL,
                     [AllowDataExport] BIT NOT NULL,
                     [AnalyticsHistoryDays] INT NOT NULL,
+                    [PhotoRetentionDays] INT NOT NULL DEFAULT 90,
                     [Description] NVARCHAR(MAX) NOT NULL,
                     [UpdatedAtUtc] DATETIME2 NOT NULL,
                     [UpdatedByUserId] NVARCHAR(450) NULL
@@ -344,6 +345,7 @@ public sealed class AzureSqlDatabaseInitializer : IDatabaseInitializer
         await EnsureColumnExistsAsync("Profiles", "Timezone", "TEXT NOT NULL DEFAULT 'Asia/Kolkata'", cancellationToken);
         await EnsureColumnExistsAsync("Profiles", "IsOnboarded", "BIT NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnExistsAsync("Users", "IsOnboarded", "BIT NOT NULL DEFAULT 0", cancellationToken);
+        await EnsureColumnExistsAsync("TierConfigurations", "PhotoRetentionDays", "INT NOT NULL DEFAULT 90", cancellationToken);
         await EnsureSoftDeleteColumnsAsync(cancellationToken);
 
         // Users table columns

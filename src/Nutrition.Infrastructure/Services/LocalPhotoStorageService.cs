@@ -66,6 +66,57 @@ public class LocalPhotoStorageService : IPhotoStorageService
         return Task.FromResult(true);
     }
 
+    public Task<bool> PurgeExpiredPhotoAsync(string userId, string relativePathOrUrl, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(relativePathOrUrl))
+        {
+            return Task.FromResult(false);
+        }
+
+        // Reject raw traversal tokens before normalization so malicious inputs never map onto valid files
+        if (relativePathOrUrl.Contains("..", StringComparison.Ordinal) || relativePathOrUrl.Contains('\0'))
+        {
+            _logger.LogWarning("[PHOTO_RETENTION] Rejected unsafe photo path containing traversal sequence.");
+            return Task.FromResult(false);
+        }
+
+        var normalized = PhotoPathSanitizer.NormalizeToRelativePath(relativePathOrUrl);
+        var sanitizedUser = PhotoPathSanitizer.SanitizeUserId(userId);
+        var requiredPrefix = $"/uploads/users/{sanitizedUser}/";
+
+        // Strictly scope automated deletion to the owning user's isolated upload directory
+        // (protects built-in demo/seed assets under /uploads/meals/* and /uploads/progress/* and other users)
+        if (!normalized.StartsWith(requiredPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(false);
+        }
+
+        var userRoot = Path.GetFullPath(Path.Combine(_webRootPath, "uploads", "users", sanitizedUser));
+        var relativeParts = normalized.TrimStart('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var candidatePath = Path.GetFullPath(Path.Combine([_webRootPath, .. relativeParts]));
+
+        if (!candidatePath.StartsWith(userRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("[PHOTO_RETENTION] Rejected photo path escaping user-scoped root directory.");
+            return Task.FromResult(false);
+        }
+
+        if (!File.Exists(candidatePath))
+        {
+            return Task.FromResult(false);
+        }
+
+        var attributes = File.GetAttributes(candidatePath);
+        if (attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            _logger.LogWarning("[PHOTO_RETENTION] Rejected symlink/reparse point during retention purge.");
+            return Task.FromResult(false);
+        }
+
+        File.Delete(candidatePath);
+        return Task.FromResult(true);
+    }
+
     private async Task<string> SavePhotoInternalAsync(
         string? userId,
         string subFolder,

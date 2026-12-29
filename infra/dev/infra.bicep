@@ -54,8 +54,47 @@ param documentDbAdminLogin string = 'docdbadmin'
 @secure()
 param documentDbAdminPassword string = ''
 
+@description('Hosting cost profile: aca-free (default zero-cost No-VNet ACA), appservice-free (Linux F1 backup), or aca-standard (legacy VNet + ACR + LB).')
+@allowed([
+  'aca-free'
+  'appservice-free'
+  'aca-standard'
+])
+param hostingTarget string = 'aca-free'
+
+@description('Provision VNet, NSG, and VNet-inject ACA (incurs Standard Load Balancer + Static Public IP charges; automatically true for aca-standard).')
+param enableVnet bool = false
+
+@description('Provision Azure Container Registry Basic SKU (automatically true for aca-standard; false uses free public GHCR).')
+param enableAcr bool = false
+
+@description('Provision Azure Storage Account and Azure Files SMB 3.1.1 share (default true for persistent photos & Data Protection keys).')
+param enableStorage bool = true
+
+@description('Optional IP rules for Key Vault firewall when VNet is disabled (e.g. non-VNet ACA outbound IPs). Keeps defaultAction Deny when populated.')
+param keyVaultIpRules array = []
+
+@description('Optional IP rules for Storage Account firewall when VNet is disabled.')
+param storageIpRules array = []
+
+@description('Log Analytics daily ingestion cap in GB (0.15 GB/day ~ 4.5 GB/mo stays inside the 5 GB/mo free tier).')
+param logAnalyticsDailyQuotaGb string = '0.15'
+
+@description('Monthly Azure Cost Management budget alert ceiling in INR.')
+param budgetAmountInr int = 500
+
+@description('Optional email address to receive Azure Budget alert notifications (20%, 50%, 100%).')
+param budgetAlertEmail string = ''
+
+@description('ISO start date (first of month) for the monthly Azure Budget alert.')
+param budgetStartDate string = '2027-01-01'
+
 @description('Optional client IP address of local developer workstation to permit through SQL Server and DocumentDB firewall.')
 param allowedClientIp string = ''
+
+var useVnet = enableVnet || hostingTarget == 'aca-standard'
+var useAcr = enableAcr || hostingTarget == 'aca-standard'
+var useStorage = enableStorage || hostingTarget == 'aca-standard'
 
 var uniqueSuffix = uniqueString(resourceGroup().id)
 var storageAccountName = take('stgdost${environment}${uniqueSuffix}', 24)
@@ -70,10 +109,45 @@ var acaEnvName = 'cae-dietdost-${environment}'
 var vnetName = 'vnet-dietdost-${environment}'
 var nsgName = 'nsg-dietdost-${environment}'
 
+var storageNetworkAcls = useVnet ? {
+  defaultAction: 'Deny'
+  bypass: 'AzureServices'
+  virtualNetworkRules: [
+    {
+      id: acaSubnet.id
+      action: 'Allow'
+    }
+  ]
+} : (!empty(storageIpRules) ? {
+  defaultAction: 'Deny'
+  bypass: 'AzureServices'
+  ipRules: storageIpRules
+} : {
+  defaultAction: 'Allow'
+  bypass: 'AzureServices'
+})
+
+var kvNetworkAcls = useVnet ? {
+  defaultAction: 'Deny'
+  bypass: 'AzureServices'
+  virtualNetworkRules: [
+    {
+      id: acaSubnet.id
+    }
+  ]
+} : (!empty(keyVaultIpRules) ? {
+  defaultAction: 'Deny'
+  bypass: 'AzureServices'
+  ipRules: keyVaultIpRules
+} : {
+  defaultAction: 'Allow'
+  bypass: 'AzureServices'
+})
+
 // ------------------------------------------------------------------------------
 // 1. Network Security Group (NSG) with Zero-Trust Subnet Isolation
 // ------------------------------------------------------------------------------
-resource nsg 'Microsoft.Network/networkSecurityGroups@2023-05-01' = {
+resource nsg 'Microsoft.Network/networkSecurityGroups@2023-05-01' = if (useVnet) {
   name: nsgName
   location: location
   properties: {
@@ -260,7 +334,7 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2023-05-01' = {
 // ------------------------------------------------------------------------------
 // 2. Virtual Network with Delegated Subnet for ACA and Storage Service Endpoint
 // ------------------------------------------------------------------------------
-resource vnet 'Microsoft.Network/virtualNetworks@2023-05-01' = {
+resource vnet 'Microsoft.Network/virtualNetworks@2023-05-01' = if (useVnet) {
   name: vnetName
   location: location
   properties: {
@@ -311,7 +385,7 @@ resource acaSubnet 'Microsoft.Network/virtualNetworks/subnets@2023-05-01' existi
 // 3. Azure Storage Account with Azure Files SMB 3.1.1 Encrypted Share
 // ------------------------------------------------------------------------------
 // checkov:skip=CKV_AZURE_43: Storage account uses uniqueString prefix compliant with Azure 3-24 char naming rules.
-resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' = {
+resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' = if (useStorage) {
   name: storageAccountName
   location: location
   sku: {
@@ -322,16 +396,7 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' = {
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
     allowBlobPublicAccess: false
-    networkAcls: {
-      defaultAction: 'Deny'
-      bypass: 'AzureServices'
-      virtualNetworkRules: [
-        {
-          id: acaSubnet.id
-          action: 'Allow'
-        }
-      ]
-    }
+    networkAcls: storageNetworkAcls
   }
   dependsOn: [
     #disable-next-line no-unnecessary-dependson
@@ -339,7 +404,7 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' = {
   ]
 }
 
-resource fileServices 'Microsoft.Storage/storageAccounts/fileServices@2023-01-01' = {
+resource fileServices 'Microsoft.Storage/storageAccounts/fileServices@2023-01-01' = if (useStorage) {
   parent: storageAccount
   name: 'default'
   properties: {
@@ -347,10 +412,18 @@ resource fileServices 'Microsoft.Storage/storageAccounts/fileServices@2023-01-01
       enabled: true
       days: 7
     }
+    protocolSettings: {
+      smb: {
+        versions: 'SMB3.1.1'
+        channelEncryption: 'AES-128-GCM;AES-256-GCM'
+        kerberosTicketEncryption: 'AES-256'
+        authenticationMethods: 'NTLMv2;Kerberos'
+      }
+    }
   }
 }
 
-resource fileShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-01-01' = {
+resource fileShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-01-01' = if (useStorage) {
   parent: fileServices
   name: fileShareName
   properties: {
@@ -359,7 +432,7 @@ resource fileShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-0
 }
 
 // ------------------------------------------------------------------------------
-// 4. Log Analytics Workspace
+// 4. Log Analytics Workspace (Daily Cap Keeps Ingestion Within 5 GB/mo Free Tier)
 // ------------------------------------------------------------------------------
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
   name: logAnalyticsName
@@ -369,6 +442,9 @@ resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
       name: 'PerGB2018'
     }
     retentionInDays: 30
+    workspaceCapping: {
+      dailyQuotaGb: json(logAnalyticsDailyQuotaGb)
+    }
   }
 }
 
@@ -394,8 +470,10 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
 
 // ------------------------------------------------------------------------------
 // 5. Azure Container Apps Managed Environment
+//    Note: vnetConfiguration is omitted in aca-free to eliminate billable
+//    Standard Load Balancer (capp-svc-lb) and Static Public IP (capp-svc-lb-ip).
 // ------------------------------------------------------------------------------
-resource acaEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
+resource acaEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = if (hostingTarget != 'appservice-free') {
   name: acaEnvName
   location: location
   properties: {
@@ -406,10 +484,10 @@ resource acaEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
         sharedKey: logAnalytics.listKeys().primarySharedKey
       }
     }
-    vnetConfiguration: {
+    vnetConfiguration: useVnet ? {
       internal: false
       infrastructureSubnetId: acaSubnet.id
-    }
+    } : null
   }
   dependsOn: [
     #disable-next-line no-unnecessary-dependson
@@ -420,12 +498,13 @@ resource acaEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
 // ------------------------------------------------------------------------------
 // 6. Durable Storage Mount Link (Azure Files SMB -> ACA Environment)
 // ------------------------------------------------------------------------------
-resource envStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
+resource envStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (useStorage && hostingTarget != 'appservice-free') {
   parent: acaEnvironment
   name: 'dietdoststorage'
   properties: {
     azureFile: {
       accountName: storageAccount.name
+      #disable-next-line BCP422
       accountKey: storageAccount.listKeys().keys[0].value
       shareName: fileShare.name
       accessMode: 'ReadWrite'
@@ -434,12 +513,12 @@ resource envStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
 }
 
 // ------------------------------------------------------------------------------
-// 7. Azure Container Registry (ACR) for Container Images
+// 7. Azure Container Registry (ACR) - Optional (aca-standard only; free GHCR is default)
 // ------------------------------------------------------------------------------
 // checkov:skip=CKV_AZURE_139: ACR Basic SKU used for cost optimization in development; Premium SKU required for private networking.
 // checkov:skip=CKV_AZURE_163: Vulnerability scanning requires Microsoft Defender for Containers on ACR Premium tier.
 // checkov:skip=CKV_AZURE_166: Quarantine and content trust require ACR Premium SKU.
-resource acr 'Microsoft.ContainerRegistry/registries@2023-01-01-preview' = {
+resource acr 'Microsoft.ContainerRegistry/registries@2023-01-01-preview' = if (useAcr) {
   name: actualAcrName
   location: location
   sku: {
@@ -467,7 +546,7 @@ resource managedIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-
 }
 
 // Built-in Role Definition: AcrPull (7f951dda-4ed3-4680-a7ca-43fe172d538d)
-resource acrPullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource acrPullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (useAcr) {
   name: guid(acr.id, managedIdentity.id, '7f951dda-4ed3-4680-a7ca-43fe172d538d')
   scope: acr
   properties: {
@@ -477,7 +556,7 @@ resource acrPullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
-// checkov:skip=CKV_AZURE_109: Key Vault firewall defaultAction Allow is required for GitHub Actions runners to seed secrets in dev tier.
+// checkov:skip=CKV_AZURE_109: Key Vault firewall defaultAction Allow is required for GitHub Actions runners / non-VNet ACA when ipRules are empty in dev tier.
 // checkov:skip=CKV_AZURE_189: Key Vault public network access is required for CI/CD automation without private self-hosted runners in dev tier.
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   name: actualKeyVaultName
@@ -490,17 +569,9 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     tenantId: subscription().tenantId
     enableRbacAuthorization: true
     enableSoftDelete: true
-    softDeleteRetentionInDays: 7
+    softDeleteRetentionInDays: 90
     enablePurgeProtection: true
-    networkAcls: {
-      defaultAction: 'Deny'
-      bypass: 'AzureServices'
-      virtualNetworkRules: [
-        {
-          id: acaSubnet.id
-        }
-      ]
-    }
+    networkAcls: kvNetworkAcls
   }
   dependsOn: [
     #disable-next-line no-unnecessary-dependson
@@ -509,6 +580,32 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   tags: {
     'aspire-resource-name': 'dietdost-kv'
     environment: environment
+  }
+}
+
+// Built-in Role Definition: Key Vault Crypto User (14b46e9e-c2b7-41b4-b07b-48a6f609e37c)
+// Enables ProtectKeysWithAzureKeyVault for encrypting ASP.NET Core Data Protection key ring.
+resource keyVaultCryptoUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(keyVault.id, managedIdentity.id, '14b46e9e-c2b7-41b4-b07b-48a6f609e37c')
+  scope: keyVault
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '14b46e9e-c2b7-41b4-b07b-48a6f609e37c')
+    principalId: managedIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// Standard software-protected RSA key for Data Protection key wrapping (zero fixed monthly fee)
+resource dataProtectionKey 'Microsoft.KeyVault/vaults/keys@2023-07-01' = {
+  parent: keyVault
+  name: 'dataprotection-key'
+  properties: {
+    kty: 'RSA'
+    keySize: 2048
+    keyOps: [
+      'wrapKey'
+      'unwrapKey'
+    ]
   }
 }
 
@@ -605,6 +702,90 @@ resource keyVaultUnauthorizedAlert 'Microsoft.Insights/metricAlerts@2018-03-01' 
 }
 
 // ------------------------------------------------------------------------------
+// 10b. Automated Security Metric Alert: Key Vault Secret Modifications (Free Quota)
+// ------------------------------------------------------------------------------
+resource keyVaultSecretChangesAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: 'alert-kv-secret-changes-${environment}'
+  location: 'global'
+  properties: {
+    description: 'Alert when Key Vault secrets are written, deleted, or purged unexpectedly.'
+    severity: 2
+    enabled: true
+    scopes: [
+      keyVault.id
+    ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          name: 'SecretMutationEvents'
+          metricNamespace: 'Microsoft.KeyVault/vaults'
+          metricName: 'ServiceApiHit'
+          dimensions: [
+            {
+              name: 'ActivityName'
+              operator: 'Include'
+              values: [
+                'SecretSet'
+                'SecretDelete'
+                'SecretPurge'
+              ]
+            }
+          ]
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Count'
+          criterionType: 'StaticThresholdCriterion'
+        }
+      ]
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// 10c. Monthly Azure Cost Budget Alert (Free - Zero-Cost Guardrail)
+// ------------------------------------------------------------------------------
+resource monthlyBudget 'Microsoft.Consumption/budgets@2023-05-01' = if (!empty(budgetAlertEmail)) {
+  name: 'budget-dietdost-${environment}'
+  properties: {
+    category: 'Cost'
+    amount: budgetAmountInr
+    timeGrain: 'Monthly'
+    timePeriod: {
+      startDate: budgetStartDate
+    }
+    notifications: {
+      actual_20_percent: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 20
+        contactEmails: [
+          budgetAlertEmail
+        ]
+      }
+      actual_50_percent: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 50
+        contactEmails: [
+          budgetAlertEmail
+        ]
+      }
+      actual_100_percent: {
+        enabled: true
+        operator: 'GreaterThan'
+        threshold: 100
+        contactEmails: [
+          budgetAlertEmail
+        ]
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
 // 11. Azure SQL Serverless Free Tier Database Module
 // ------------------------------------------------------------------------------
 module sql 'sql.bicep' = if (deployAzureSql) {
@@ -615,7 +796,7 @@ module sql 'sql.bicep' = if (deployAzureSql) {
     sqlServerName: sqlServerName
     sqlAdminLogin: sqlAdminLogin
     sqlAdminPassword: sqlAdminPassword
-    acaSubnetId: acaSubnet.id
+    acaSubnetId: useVnet ? acaSubnet.id : ''
     keyVaultName: keyVault.name
     allowedClientIp: allowedClientIp
   }
@@ -640,7 +821,7 @@ module documentdb 'documentdb.bicep' = if (deployDocumentDb) {
     adminPassword: documentDbAdminPassword
     keyVaultName: keyVault.name
     allowedClientIp: allowedClientIp
-    containerAppOutboundIp: acaEnvironment.properties.staticIp
+    containerAppOutboundIp: acaEnvironment.?properties.staticIp ?? ''
     allowAllAzureServices: true
   }
   dependsOn: [
@@ -654,23 +835,24 @@ module documentdb 'documentdb.bicep' = if (deployDocumentDb) {
 // ------------------------------------------------------------------------------
 // Outputs for Application Deployment Pipeline
 // ------------------------------------------------------------------------------
-output acaEnvironmentId string = acaEnvironment.id
-output acaEnvironmentName string = acaEnvironment.name
-output customDomainVerificationId string = acaEnvironment.properties.customDomainConfiguration.customDomainVerificationId
-output staticIp string = acaEnvironment.properties.staticIp
-output storageAccountName string = storageAccount.name
-output fileShareName string = fileShare.name
-output storageMountName string = envStorage.name
-output acrName string = acr.name
-output acrLoginServer string = acr.properties.loginServer
+output acaEnvironmentId string = acaEnvironment.?id ?? ''
+output acaEnvironmentName string = acaEnvironment.?name ?? ''
+output customDomainVerificationId string = acaEnvironment.?properties.customDomainConfiguration.customDomainVerificationId ?? ''
+output staticIp string = acaEnvironment.?properties.staticIp ?? ''
+output storageAccountName string = storageAccount.?name ?? ''
+output fileShareName string = fileShare.?name ?? ''
+output storageMountName string = envStorage.?name ?? ''
+output acrName string = acr.?name ?? ''
+output acrLoginServer string = acr.?properties.loginServer ?? ''
 output keyVaultName string = keyVault.name
 output keyVaultUri string = keyVault.properties.vaultUri
+output dataProtectionKeyUri string = dataProtectionKey.properties.keyUri
 output managedIdentityId string = managedIdentity.id
 output managedIdentityClientId string = managedIdentity.properties.clientId
-output nsgId string = nsg.id
-output nsgName string = nsg.name
-output acaSubnetId string = acaSubnet.id
-output acaSubnetName string = acaSubnetName
+output nsgId string = nsg.?id ?? ''
+output nsgName string = nsg.?name ?? ''
+output acaSubnetId string = useVnet ? acaSubnet.id : ''
+output acaSubnetName string = useVnet ? acaSubnetName : ''
 output appInsightsName string = appInsights.name
 output appInsightsId string = appInsights.id
 output appInsightsConnectionString string = appInsights.properties.ConnectionString

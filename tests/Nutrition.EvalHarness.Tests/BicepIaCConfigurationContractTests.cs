@@ -317,8 +317,8 @@ public class BicepIaCConfigurationContractTests
         Assert.Contains("'27017'", infraContent);
         Assert.Contains("'10250-10265'", infraContent);
 
-        // DocumentDB module must receive ACA static outbound IP and enable Azure Services egress
-        Assert.Contains("containerAppOutboundIp: acaEnvironment.properties.staticIp", infraContent);
+        // DocumentDB module must receive ACA static outbound IP (null-safe when appservice-free omits acaEnvironment) and enable Azure Services egress
+        Assert.Contains("containerAppOutboundIp: acaEnvironment.?properties.staticIp ?? ''", infraContent);
         Assert.Contains("allowAllAzureServices: true", infraContent);
 
         // Disjoint port outputs
@@ -335,5 +335,81 @@ public class BicepIaCConfigurationContractTests
         Assert.Contains("param documentDbConnectionString string", appContent);
         Assert.Contains("documentdb-connection-string", appContent);
         Assert.Contains("ConnectionStrings__DocumentDbConnection", appContent);
+    }
+
+    [Fact]
+    public void InfraBicep_Enforces_HardenedZeroCost_AcaFree_Defaults_And_Smb311_And_BudgetCaps()
+    {
+        var infraContent = File.ReadAllText(GetInfraBicepPath("dev"));
+
+        // Zero-cost profile defaults (backward compatible)
+        Assert.Contains("param hostingTarget string = 'aca-free'", infraContent);
+        Assert.Contains("param enableVnet bool = false", infraContent);
+        Assert.Contains("param enableAcr bool = false", infraContent);
+        Assert.Contains("param enableStorage bool = true", infraContent);
+
+        // C2: Explicit SMB 3.1.1 + AES-128/256-GCM encryption
+        Assert.Contains("versions: 'SMB3.1.1'", infraContent);
+        Assert.Contains("channelEncryption: 'AES-128-GCM;AES-256-GCM'", infraContent);
+        Assert.Contains("kerberosTicketEncryption: 'AES-256'", infraContent);
+
+        // H1/H3/H4: Log Analytics daily cap, Key Vault 90d soft-delete, DP key wrap role, secret change alert, budget
+        Assert.Contains("softDeleteRetentionInDays: 90", infraContent);
+        Assert.Contains("14b46e9e-c2b7-41b4-b07b-48a6f609e37c", infraContent);
+        Assert.Contains("workspaceCapping:", infraContent);
+        Assert.Contains("dailyQuotaGb:", infraContent);
+        Assert.Contains("alert-kv-secret-changes-", infraContent);
+        Assert.Contains("Microsoft.Consumption/budgets", infraContent);
+    }
+
+    [Fact]
+    public void AppBicep_Enforces_ScaleToZero_ParameterizedSizing_And_HardenedSecrets()
+    {
+        var appContent = File.ReadAllText(GetAppBicepPath("dev"));
+
+        Assert.Contains("param minReplicas int = 0", appContent);
+        Assert.Contains("param cpu string = '0.5'", appContent);
+        Assert.Contains("param memory string = '1.0Gi'", appContent);
+        Assert.Contains("param enableRegistryAuth bool = false", appContent);
+        Assert.Contains("param enableStorageMount bool = true", appContent);
+        Assert.Contains("concurrentRequests: '10'", appContent);
+        Assert.Contains("dataProtectionKeyVaultKeyUri", appContent);
+        Assert.Contains("Storage__PhotoRetention__DryRun", appContent);
+        Assert.Contains("Security__OriginVerifySecret", appContent);
+    }
+
+    [Fact]
+    public void AppServiceBicep_Declares_Hardened_F1_FreeTier_Module()
+    {
+        var path = Path.Combine(GetRepoRoot(), "infra", "dev", "appservice.bicep");
+        Assert.True(File.Exists(path), $"appservice.bicep must exist at {path}");
+        var content = File.ReadAllText(path);
+
+        Assert.Contains("name: 'F1'", content);
+        Assert.Contains("reserved: true", content);
+        Assert.Contains("httpsOnly: true", content);
+        Assert.Contains("minTlsVersion: '1.2'", content);
+        Assert.Contains("WEBSITES_PORT", content);
+        Assert.Contains("WEBSITES_ENABLE_APP_SERVICE_STORAGE", content);
+        Assert.Contains("DOTNET_GCHeapHardLimit", content);
+        Assert.Contains("Security__OriginVerifySecret", content);
+    }
+
+    [Fact]
+    public void Containerfile_And_AppDeployWorkflow_Enforce_NonRoot_DigestPinning_And_SupplyChainHardening()
+    {
+        var repoRoot = GetRepoRoot();
+        var containerfile = File.ReadAllText(Path.Combine(repoRoot, "Containerfile"));
+        Assert.Contains("USER $APP_UID", containerfile);
+        Assert.DoesNotContain("chmod -R 777 /app/data", containerfile);
+        Assert.Contains("appsettings.Development.json", containerfile);
+
+        var workflow = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "azure-app-deploy.yml"));
+        Assert.DoesNotContain("raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh", workflow);
+        Assert.DoesNotContain("DietDost@Demo2026!", workflow);
+        Assert.Contains("actions/attest-build-provenance@", workflow);
+        Assert.Contains("--digestfile=image.digest", workflow);
+        Assert.Contains("image_digest_ref", workflow);
+        Assert.Contains("ghcr.io", workflow);
     }
 }

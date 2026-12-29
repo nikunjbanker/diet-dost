@@ -68,17 +68,51 @@ param superAdminPassword string = ''
 @secure()
 param appInsightsConnectionString string = ''
 
-@description('Optional pre-provisioned certificate Resource ID (for custom domain binding).')
+@description('Optional pre-provisioned certificate Resource ID (for custom domain binding or Cloudflare Origin CA cert).')
 param certificateId string = ''
 
-@description('Minimum number of replicas for Container App (0 enables consumption scale-to-zero to utilize Azure free tier grant in dev).')
-param minReplicas int = 1
+@description('Minimum number of replicas for Container App (0 enables consumption scale-to-zero to utilize Azure free tier grant).')
+param minReplicas int = 0
 
-@description('Maximum number of replicas for Container App (enforces SQLite single-writer invariant).')
+@description('Maximum number of replicas for Container App (enforces single-writer invariant).')
 param maxReplicas int = 1
 
+@description('CPU allocation per replica (e.g. 0.5 for OOM safety above 435 MB peak, or 0.25 for 2x free-grant hours).')
+param cpu string = '0.5'
+
+@description('Memory allocation per replica (e.g. 1.0Gi or 0.5Gi).')
+param memory string = '1.0Gi'
+
+@description('Mount the durable Azure Files SMB volume at /app/data.')
+param enableStorageMount bool = true
+
+@description('Storage web root path used when enableStorageMount is true.')
+param storageWebRootPath string = '/app/data/wwwroot'
+
+@description('Attach Managed Identity registry auth (true for private ACR; false for public GHCR).')
+param enableRegistryAuth bool = false
+
+@description('Optional Azure Key Vault RSA key URI for encrypting ASP.NET Core Data Protection key ring.')
+param dataProtectionKeyVaultKeyUri string = ''
+
+@description('Optional comma-separated trusted proxy CIDRs (e.g. Cloudflare IP ranges) for ForwardedHeadersOptions.')
+param trustedProxyCidrs string = ''
+
+@description('Optional shared origin-verify secret injected by edge proxy (X-Origin-Verify).')
+@secure()
+param originVerifySecret string = ''
+
+@description('Enable tier-aware 90-day photo retention cleanup for tiers below Premium.')
+param photoRetentionEnabled bool = true
+
+@description('Run photo retention cleanup in dry-run audit mode (recommended true for initial 7 days).')
+param photoRetentionDryRun bool = true
+
+@description('Grace period in days after photo expiration before physical deletion.')
+param photoRetentionGraceDays int = 7
+
 @description('Database persistence provider (Sqlite, AzureSql, SqlServer, DocumentDb).')
-param databaseProvider string = 'AzureSql'
+param databaseProvider string = 'DocumentDb'
 
 @description('Optional Azure SQL Connection String (for Managed Identity or SQL auth).')
 @secure()
@@ -120,7 +154,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
           }
         ] : []
       }
-      registries: !empty(managedIdentityId) ? [
+      registries: (!empty(managedIdentityId) && enableRegistryAuth) ? [
         {
           server: split(containerImage, '/')[0]
           identity: managedIdentityId
@@ -169,7 +203,12 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
           name: 'documentdb-connection-string'
           value: documentDbConnectionString
         }
-      ] : [])))) : union(
+      ] : []))), !empty(originVerifySecret) ? [
+        {
+          name: 'origin-verify-secret'
+          value: originVerifySecret
+        }
+      ] : []) : union(
         !empty(geminiApiKey) ? [
           {
             name: 'gemini-api-key'
@@ -205,6 +244,12 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             name: 'documentdb-connection-string'
             value: documentDbConnectionString
           }
+        ] : [],
+        !empty(originVerifySecret) ? [
+          {
+            name: 'origin-verify-secret'
+            value: originVerifySecret
+          }
         ] : []
       )
     }
@@ -214,8 +259,8 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
           name: 'diet-dost-web'
           image: containerImage
           resources: {
-            cpu: json('0.5')
-            memory: '1.0Gi'
+            cpu: json(cpu)
+            memory: memory
           }
           env: [
             {
@@ -270,11 +315,36 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             }
             {
               name: 'Storage__WebRootPath'
-              value: '/app/data/wwwroot'
+              value: enableStorageMount ? storageWebRootPath : ''
+            }
+            {
+              name: 'Storage__PhotoRetention__Enabled'
+              value: string(photoRetentionEnabled)
+            }
+            {
+              name: 'Storage__PhotoRetention__DryRun'
+              value: string(photoRetentionDryRun)
+            }
+            {
+              name: 'Storage__PhotoRetention__GracePeriodDays'
+              value: string(photoRetentionGraceDays)
             }
             {
               name: 'Security__AllowDemoUsers'
               value: string(allowDemoUsers)
+            }
+            {
+              name: 'Security__OriginVerifySecret'
+              secretRef: !empty(originVerifySecret) ? 'origin-verify-secret' : null
+              value: empty(originVerifySecret) ? '' : null
+            }
+            {
+              name: 'ForwardedHeaders__TrustedProxyCidrs'
+              value: trustedProxyCidrs
+            }
+            {
+              name: 'KeyVault__DataProtectionKeyUri'
+              value: dataProtectionKeyVaultKeyUri
             }
             {
               name: 'AI__Google__ApiKey'
@@ -309,12 +379,12 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               value: (empty(keyVaultUri) || empty(managedIdentityId)) && empty(appInsightsConnectionString) ? '' : null
             }
           ]
-          volumeMounts: [
+          volumeMounts: enableStorageMount ? [
             {
               volumeName: storageMountName
               mountPath: '/app/data'
             }
-          ]
+          ] : []
           probes: [
             {
               type: 'Startup'
@@ -352,15 +422,25 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
       ]
       scale: {
         minReplicas: minReplicas
-        maxReplicas: maxReplicas // SQLite Zero Data Loss Golden Rule 1 (Single-writer invariant)
+        maxReplicas: maxReplicas // Single-writer invariant
+        rules: [
+          {
+            name: 'http-scaling-rule'
+            http: {
+              metadata: {
+                concurrentRequests: '10'
+              }
+            }
+          }
+        ]
       }
-      volumes: [
+      volumes: enableStorageMount ? [
         {
           name: storageMountName
           storageType: 'AzureFile'
           storageName: storageMountName
         }
-      ]
+      ] : []
     }
   }
 }

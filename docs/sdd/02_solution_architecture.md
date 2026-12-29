@@ -1181,3 +1181,11 @@ Per [ADR-20261121-177](file:///c:/Users/nikunj.banker/source/repos/diet-dost/doc
      - `SQLite` $\longleftrightarrow$ `Azure DocumentDB`
    - Real-time Obsidian-dark ASCII console table and timestamped Markdown reports in `docs/migration-reports/`.
 
+---
+
+## 21. Tier-Aware Photo Retention & Storage Cleanup Port (`ADR-195`)
+
+* **Domain Entitlement (`TierFeatureConfiguration.PhotoRetentionDays`)**: Adds dynamic retention configuration (`90` days for `Free` and `Basic`, `-1` unlimited for `Premium` and `SuperAdmin`, `0` treated as unset legacy default via `GetDefaultPhotoRetentionDays`), reconciled across SQLite, Azure SQL, DocumentDB, and `AdminController` (`UpdateTierConfigRequest` / `UpdateTierConfigCommand`).
+* **Port Contract (`IPhotoStorageService.PurgeExpiredPhotoAsync`)**: Explicitly decoupled from `DeletePhotoAsync` so single-item soft deletes retain zero-physical-delete auditability. Enforces owner-scoped canonical path containment under `/uploads/users/{sanitizedUserId}/`, rejects traversal sequences and `FileAttributes.ReparsePoint` symlinks, and never touches built-in demo/seed assets.
+* **Background Worker (`PhotoRetentionCleanupService`)**: Clean Architecture `BackgroundService` consuming `IRepository<T>`, `IUnitOfWork`, and `IPhotoStorageService` across all three database providers. Configured via `StorageOptions.PhotoRetention` (`Enabled = true`, `DryRun = true` initial rollout, `GracePeriodDays = 7`, `MaxFilesPerRun = 100`), clearing only `PhotoUri` while preserving `MealLog` calorie/macro history and `ProgressPhoto` weight snapshots.
+

@@ -448,11 +448,13 @@ public class JwtAuthenticationTests
         var demoConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Security:AllowDemoUsers"] = "true"
+                ["Security:AllowDemoUsers"] = "true",
+                ["Auth:SuperAdminPassword"] = "Test_Explicit_Secret_Password_2026!"
             })
             .Build();
 
-        // Should not throw because it safely falls back to DefaultDevJwtKey and DefaultSuperAdminEmail
+        // Falls back to DefaultDevJwtKey/DefaultSuperAdminEmail in demo showcase mode,
+        // while still requiring explicit Auth:SuperAdminPassword (fail-closed per ADR-195 C1).
         Nutrition.WebGateway.Extensions.ConfigurationExtensions.ValidateRequiredDeployedSecrets(demoConfig, mockProdHost);
     }
 

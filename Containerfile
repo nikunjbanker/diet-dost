@@ -40,12 +40,13 @@ RUN dotnet publish src/Nutrition.WebGateway/Nutrition.WebGateway.csproj \
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
-# Create durable mount points for SQLite and static uploads
-RUN mkdir -p /app/data /app/data/wwwroot /app/data/backups && \
-    chmod -R 777 /app/data
+# Create durable mount points for uploads and Data Protection keys (owned by non-root app UID 1654)
+RUN mkdir -p /app/data /app/data/wwwroot /app/data/keys /app/data/backups && \
+    chown -R $APP_UID:$APP_UID /app/data
 
-# Copy published application binaries & assets
-COPY --from=build /app/publish .
+# Copy published application binaries & assets and strip dev-only config from public image
+COPY --from=build --chown=$APP_UID:$APP_UID /app/publish .
+RUN rm -f /app/appsettings.Development.json
 
 # Environment Defaults for Container Deployments
 ENV ASPNETCORE_URLS=http://+:8080
@@ -57,5 +58,7 @@ ENV Storage__WebRootPath="/app/data/wwwroot"
 ENV Security__AllowDemoUsers="false"
 
 EXPOSE 8080
+
+USER $APP_UID
 
 ENTRYPOINT ["dotnet", "Nutrition.WebGateway.dll"]

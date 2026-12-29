@@ -114,7 +114,7 @@ public static class ConfigurationExtensions
             currentConfig["SuperAdminPassword"],
             currentConfig["SUPER_ADMIN_PASSWORD"],
             currentConfig["Auth:DemoPassword"],
-            "DietDost@Demo2026!");
+            env.IsDevelopment() ? "DietDost@Demo2026!" : null);
 
         if (!string.IsNullOrWhiteSpace(resolvedSuperAdminPassword))
         {
@@ -222,6 +222,13 @@ public static class ConfigurationExtensions
                 throw new InvalidOperationException(
                     "CRITICAL SECURITY CONFIGURATION ERROR: 'Auth:SuperAdminEmail' is not configured. " +
                     "In non-development / deployed environments, the SuperAdmin email secret MUST be provided via Azure Key Vault ('Auth--SuperAdminEmail') or secure secrets.");
+            }
+
+            if (string.IsNullOrWhiteSpace(authOptions.SuperAdminPassword))
+            {
+                throw new InvalidOperationException(
+                    "CRITICAL SECURITY CONFIGURATION ERROR: 'Auth:SuperAdminPassword' is not configured. " +
+                    "In non-development / deployed environments, the SuperAdmin password MUST be provided via Azure Key Vault ('superadmin-password') or secure secrets.");
             }
         }
     }

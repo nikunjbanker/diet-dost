@@ -192,6 +192,7 @@ public sealed class SqliteDatabaseInitializer : IDatabaseInitializer
         await EnsureColumnExistsAsync("Profiles", "Timezone", "TEXT NOT NULL DEFAULT 'Asia/Kolkata'", cancellationToken);
         await EnsureColumnExistsAsync("Profiles", "IsOnboarded", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnExistsAsync("Users", "IsOnboarded", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+        await EnsureColumnExistsAsync("TierConfigurations", "PhotoRetentionDays", "INTEGER NOT NULL DEFAULT 90", cancellationToken);
         await EnsureSoftDeleteColumnsAsync(cancellationToken);
 
         // Users table columns
@@ -320,6 +321,7 @@ public sealed class SqliteDatabaseInitializer : IDatabaseInitializer
                 ""AllowPhotoCompare"" INTEGER NOT NULL,
                 ""AllowDataExport"" INTEGER NOT NULL,
                 ""AnalyticsHistoryDays"" INTEGER NOT NULL,
+                ""PhotoRetentionDays"" INTEGER NOT NULL DEFAULT 90,
                 ""Description"" TEXT NOT NULL,
                 ""UpdatedAtUtc"" TEXT NOT NULL,
                 ""UpdatedByUserId"" TEXT NULL

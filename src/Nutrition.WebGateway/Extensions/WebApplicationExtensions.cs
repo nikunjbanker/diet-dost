@@ -22,13 +22,31 @@ public static class WebApplicationExtensions
         // Capture request/response payloads in OpenTelemetry activity for observability
         app.UseMiddleware<HttpPayloadTelemetryMiddleware>();
 
-        // Process forwarded headers from reverse proxy (Azure Container Apps / Kubernetes ingress)
+        // Process forwarded headers from trusted reverse proxies (H2: restrict to configured CIDRs when behind edge WAF)
+        var trustedCidrsRaw = app.Configuration["ForwardedHeaders:TrustedProxyCidrs"];
         var forwardedHeadersOptions = new ForwardedHeadersOptions
         {
-            ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
+            ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto,
+            ForwardLimit = string.IsNullOrWhiteSpace(trustedCidrsRaw) ? 1 : 2
         };
-        forwardedHeadersOptions.KnownIPNetworks.Clear();
-        forwardedHeadersOptions.KnownProxies.Clear();
+        if (!string.IsNullOrWhiteSpace(trustedCidrsRaw))
+        {
+            forwardedHeadersOptions.KnownIPNetworks.Clear();
+            forwardedHeadersOptions.KnownProxies.Clear();
+            foreach (var rawCidr in trustedCidrsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (System.Net.IPNetwork.TryParse(rawCidr, out var network))
+                {
+                    forwardedHeadersOptions.KnownIPNetworks.Add(network);
+                }
+            }
+        }
+        else
+        {
+            // Default ACA platform-managed ingress terminates directly in front of the container (single hop)
+            forwardedHeadersOptions.KnownIPNetworks.Clear();
+            forwardedHeadersOptions.KnownProxies.Clear();
+        }
         app.UseForwardedHeaders(forwardedHeadersOptions);
 
         // 1. Enforce HTTPS & HSTS (Transport Security)

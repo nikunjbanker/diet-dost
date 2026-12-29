@@ -56,7 +56,7 @@ on:
         description: 'Deploy Azure SQL Database Serverless Free Tier (100,000 vCore-seconds, 32 GB)'
         required: false
         type: boolean
-        default: true
+        default: false
       sqlAdminLogin:
         description: 'SQL Server Administrator login username (SQL Authentication)'
         required: false
@@ -66,12 +66,51 @@ on:
         description: 'Deploy Azure DocumentDB Free Tier (Mongo vCore Free Tier - 32 GB dedicated storage)'
         required: false
         type: boolean
-        default: false
+        default: true
       documentDbAdminLogin:
         description: 'Azure DocumentDB Administrator login username'
         required: false
         type: string
         default: 'docdbadmin'
+      hostingTarget:
+        description: 'Hosting cost profile (aca-free default, appservice-free backup, aca-standard legacy)'
+        required: false
+        type: choice
+        options:
+          - aca-free
+          - appservice-free
+          - aca-standard
+        default: 'aca-free'
+      enableVnet:
+        description: 'Provision VNet & NSG (incurs Load Balancer + Static IP; auto-true for aca-standard)'
+        required: false
+        type: boolean
+        default: false
+      enableAcr:
+        description: 'Provision ACR Basic SKU (auto-true for aca-standard; false uses free public GHCR)'
+        required: false
+        type: boolean
+        default: false
+      enableStorage:
+        description: 'Provision Azure Storage Account + SMB 3.1.1 share (default true for photos & DP keys)'
+        required: false
+        type: boolean
+        default: true
+      logAnalyticsDailyQuotaGb:
+        description: 'Log Analytics daily cap in GB (0.15 keeps ingestion inside 5 GB/mo free tier)'
+        required: false
+        type: string
+        default: '0.15'
+      budgetAmountInr:
+        description: 'Monthly Azure Cost Budget alert ceiling in INR'
+        required: false
+        type: number
+        default: 500
+      budgetAlertEmail:
+        description: 'Optional email address for Azure Budget alerts (20%, 50%, 100%)'
+        required: false
+        type: string
+        default: ''
       allowedClientIp:
         description: 'Optional local developer workstation client IP to allow in Azure SQL firewall'
         required: false
@@ -107,9 +146,13 @@ jobs:
             echo "| **File Share Quota (GB)** | \`${{ inputs.fileShareQuotaGb || 1 }}\` | Persistent SQLite SMB quota |"
             echo "| **ACR Name** | \`${{ inputs.acrName || 'crdostdevskehxuagttzos' }}\` | Azure Container Registry |"
             echo "| **Key Vault Name** | \`${{ inputs.keyVaultName || 'kvdostdevskehxuagttzos' }}\` | Azure Key Vault |"
-            echo "| **Deploy Azure SQL Serverless** | \`${{ inputs.deployAzureSql != false }}\` | Serverless Free Tier (100k vCore-s, 32 GB max) |"
+            echo "| **Hosting Profile** | \`${{ inputs.hostingTarget || 'aca-free' }}\` | Cost profile (aca-free, appservice-free, aca-standard) |"
+            echo "| **Enable VNet / ACR / Storage** | \`${{ inputs.enableVnet == true }}\` / \`${{ inputs.enableAcr == true }}\` / \`${{ inputs.enableStorage != false }}\` | Optional foundation resource toggles |"
+            echo "| **Log Analytics Daily Cap (GB)** | \`${{ inputs.logAnalyticsDailyQuotaGb || '0.15' }}\` | Stays inside 5 GB/mo free tier |"
+            echo "| **Budget Alert (INR)** | \`${{ inputs.budgetAmountInr || 500 }}\` | Monthly cost alert ceiling |"
+            echo "| **Deploy Azure SQL Serverless** | \`${{ inputs.deployAzureSql == true }}\` | Serverless Free Tier (100k vCore-s, 32 GB max) |"
             echo "| **SQL Admin Login** | \`${{ inputs.sqlAdminLogin || 'sqladmin' }}\` | SQL Server Authentication admin username |"
-            echo "| **Deploy Azure DocumentDB Free Tier** | \`${{ inputs.deployDocumentDb == true }}\` | Mongo vCore Free Tier, 32 GB dedicated storage |"
+            echo "| **Deploy Azure DocumentDB Free Tier** | \`${{ inputs.deployDocumentDb != false }}\` | Mongo vCore Free Tier, 32 GB dedicated storage |"
             echo "| **DocumentDB Admin Login** | \`${{ inputs.documentDbAdminLogin || 'docdbadmin' }}\` | Mongo vCore cluster admin username |"
             echo "| **Allowed Client IP** | \`${{ inputs.allowedClientIp || 'None' }}\` | Local workstation IP permitted in firewall |"
             echo "| **Skip Pre-Flight Gates** | \`${{ inputs.skipPreFlightGates }}\` | Pre-flight security scan status |"
@@ -180,6 +223,7 @@ jobs:
           echo "Validating Bicep cloud infrastructure templates before provisioning..."
           az bicep build --file infra/${{ inputs.environment }}/infra.bicep
           az bicep build --file infra/${{ inputs.environment }}/app.bicep
+          az bicep build --file infra/${{ inputs.environment }}/appservice.bicep
           az bicep build --file infra/${{ inputs.environment }}/documentdb.bicep
           echo "✅ Pre-Provisioning Bicep IaC Gate Passed: Templates compiled successfully."
 
@@ -256,6 +300,7 @@ jobs:
           fi
 
       - name: '8c. Detect and Auto-Remediate ACA Environment Storage Drift (Idempotency Guard)'
+        if: ${{ (inputs.hostingTarget || 'aca-free') != 'appservice-free' && inputs.enableStorage != false }}
         run: |
           echo "Scanning ACA Environment for drifted or immutable storage definitions..."
           ACA_ENV="cae-dietdost-${{ inputs.environment }}"
@@ -302,10 +347,17 @@ jobs:
               acrName="${{ inputs.acrName }}" \
               keyVaultName="${{ inputs.keyVaultName }}" \
               acaSubnetName="${{ inputs.acaSubnetName || 'snet-aca-infra' }}" \
-              deployAzureSql=${{ inputs.deployAzureSql != false }} \
+              hostingTarget="${{ inputs.hostingTarget || 'aca-free' }}" \
+              enableVnet=${{ inputs.enableVnet == true || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }} \
+              enableAcr=${{ inputs.enableAcr == true || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }} \
+              enableStorage=${{ inputs.enableStorage != false || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }} \
+              logAnalyticsDailyQuotaGb="${{ inputs.logAnalyticsDailyQuotaGb || '0.15' }}" \
+              budgetAmountInr=${{ inputs.budgetAmountInr || 500 }} \
+              budgetAlertEmail="${{ inputs.budgetAlertEmail || '' }}" \
+              deployAzureSql=${{ inputs.deployAzureSql == true }} \
               sqlAdminLogin="${{ inputs.sqlAdminLogin || 'sqladmin' }}" \
               sqlAdminPassword="${{ secrets.AZURE_SQL_ADMIN_PASSWORD || '' }}" \
-              deployDocumentDb=${{ inputs.deployDocumentDb == true }} \
+              deployDocumentDb=${{ inputs.deployDocumentDb != false }} \
               documentDbAdminLogin="${{ inputs.documentDbAdminLogin || 'docdbadmin' }}" \
               documentDbAdminPassword="${{ secrets.AZURE_DOCUMENTDB_ADMIN_PASSWORD || '' }}" \
               allowedClientIp="${{ inputs.allowedClientIp || '' }}" \
@@ -387,10 +439,17 @@ jobs:
               acrName="${{ inputs.acrName }}" \
               keyVaultName="${{ inputs.keyVaultName }}" \
               acaSubnetName="${{ inputs.acaSubnetName || 'snet-aca-infra' }}" \
-              deployAzureSql=${{ inputs.deployAzureSql != false }} \
+              hostingTarget="${{ inputs.hostingTarget || 'aca-free' }}" \
+              enableVnet=${{ inputs.enableVnet == true || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }} \
+              enableAcr=${{ inputs.enableAcr == true || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }} \
+              enableStorage=${{ inputs.enableStorage != false || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }} \
+              logAnalyticsDailyQuotaGb="${{ inputs.logAnalyticsDailyQuotaGb || '0.15' }}" \
+              budgetAmountInr=${{ inputs.budgetAmountInr || 500 }} \
+              budgetAlertEmail="${{ inputs.budgetAlertEmail || '' }}" \
+              deployAzureSql=${{ inputs.deployAzureSql == true }} \
               sqlAdminLogin="${{ inputs.sqlAdminLogin || 'sqladmin' }}" \
               sqlAdminPassword="${{ secrets.AZURE_SQL_ADMIN_PASSWORD || '' }}" \
-              deployDocumentDb=${{ inputs.deployDocumentDb == true }} \
+              deployDocumentDb=${{ inputs.deployDocumentDb != false }} \
               documentDbAdminLogin="${{ inputs.documentDbAdminLogin || 'docdbadmin' }}" \
               documentDbAdminPassword="${{ secrets.AZURE_DOCUMENTDB_ADMIN_PASSWORD || '' }}" \
               allowedClientIp="${{ inputs.allowedClientIp || '' }}" \
@@ -486,6 +545,7 @@ jobs:
           fi
 
       - name: '3c. Detect and Auto-Remediate ACA Environment Storage Drift (Idempotency Guard)'
+        if: ${{ (inputs.hostingTarget || 'aca-free') != 'appservice-free' && inputs.enableStorage != false }}
         run: |
           echo "Scanning ACA Environment for drifted or immutable storage definitions..."
           ACA_ENV="cae-dietdost-${{ inputs.environment }}"
@@ -527,10 +587,17 @@ jobs:
             acrName=${{ inputs.acrName }}
             keyVaultName=${{ inputs.keyVaultName }}
             acaSubnetName=${{ inputs.acaSubnetName || 'snet-aca-infra' }}
-            deployAzureSql=${{ inputs.deployAzureSql != false }}
+            hostingTarget=${{ inputs.hostingTarget || 'aca-free' }}
+            enableVnet=${{ inputs.enableVnet == true || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }}
+            enableAcr=${{ inputs.enableAcr == true || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }}
+            enableStorage=${{ inputs.enableStorage != false || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }}
+            logAnalyticsDailyQuotaGb=${{ inputs.logAnalyticsDailyQuotaGb || '0.15' }}
+            budgetAmountInr=${{ inputs.budgetAmountInr || 500 }}
+            budgetAlertEmail=${{ inputs.budgetAlertEmail || '' }}
+            deployAzureSql=${{ inputs.deployAzureSql == true }}
             sqlAdminLogin=${{ inputs.sqlAdminLogin || 'sqladmin' }}
             sqlAdminPassword=${{ secrets.AZURE_SQL_ADMIN_PASSWORD || '' }}
-            deployDocumentDb=${{ inputs.deployDocumentDb == true }}
+            deployDocumentDb=${{ inputs.deployDocumentDb != false }}
             documentDbAdminLogin=${{ inputs.documentDbAdminLogin || 'docdbadmin' }}
             documentDbAdminPassword=${{ secrets.AZURE_DOCUMENTDB_ADMIN_PASSWORD || '' }}
             allowedClientIp=${{ inputs.allowedClientIp || '' }}

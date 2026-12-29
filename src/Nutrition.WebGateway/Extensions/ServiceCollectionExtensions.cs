@@ -5,6 +5,8 @@
  * in compliance with, at your election, the "GNU Affero General Public
  * License v3.0 only" or the "Server Side Public License, v 1".
  */
+using Azure.Identity;
+using Microsoft.AspNetCore.DataProtection;
 using Nutrition.Application;
 using Nutrition.Application.Agents;
 using Nutrition.Application.Common.Interfaces;
@@ -54,6 +56,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddScoped<IFoodVisionAgent, MicrosoftAgentFoodVisionService>();
         services.AddHostedService<Nutrition.Infrastructure.Services.QrSessionCleanupService>();
+        services.AddHostedService<Nutrition.Infrastructure.Services.PhotoRetentionCleanupService>();
 
         // Native .NET 11 Clean Architecture Application Services & CQRS Dispatcher
         services.AddApplicationServices();
@@ -97,23 +100,38 @@ public static class ServiceCollectionExtensions
             .AddCheck("self", () => Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy("WebGateway service is live."), tags: ["live"])
             .AddCheck<Health.DatabaseHealthCheck>("database", tags: ["ready"]);
 
-        // Data Protection key persistence across container replicas & restarts on mounted Azure Files share
-        var dpBuilder = services.AddDataProtection();
-        var keysDirectory = "/app/data/keys";
+        // Data Protection key persistence across container replicas & restarts on persistent volume
+        // Encrypted via Azure Key Vault RSA key wrap when KeyVault:DataProtectionKeyUri is configured (H3).
+        var dpBuilder = services.AddDataProtection().SetApplicationName("DietDost");
+        var storageWebRoot = configuration["Storage:WebRootPath"];
+        var baseDataDir = !string.IsNullOrWhiteSpace(storageWebRoot)
+            ? (Directory.GetParent(storageWebRoot)?.FullName ?? "/app/data")
+            : "/app/data";
+        var keysDirectory = Path.Combine(baseDataDir, "keys");
         try
         {
-            if (Directory.Exists("/app/data"))
+            if (Directory.Exists(baseDataDir))
             {
                 if (!Directory.Exists(keysDirectory))
                 {
                     Directory.CreateDirectory(keysDirectory);
                 }
-                Microsoft.AspNetCore.DataProtection.DataProtectionBuilderExtensions.PersistKeysToFileSystem(dpBuilder, new DirectoryInfo(keysDirectory));
+                dpBuilder.PersistKeysToFileSystem(new DirectoryInfo(keysDirectory));
             }
         }
         catch
         {
             // Non-fatal fallback to default ephemeral storage
+        }
+
+        var dpKeyVaultKeyUri = configuration["KeyVault:DataProtectionKeyUri"];
+        if (!string.IsNullOrWhiteSpace(dpKeyVaultKeyUri) && Uri.TryCreate(dpKeyVaultKeyUri, UriKind.Absolute, out var parsedDpKeyUri))
+        {
+            var managedIdentityClientId = configuration["AZURE_CLIENT_ID"];
+            var credential = !string.IsNullOrWhiteSpace(managedIdentityClientId)
+                ? new DefaultAzureCredential(new DefaultAzureCredentialOptions { ManagedIdentityClientId = managedIdentityClientId })
+                : new DefaultAzureCredential();
+            dpBuilder.ProtectKeysWithAzureKeyVault(parsedDpKeyUri, credential);
         }
 
         // Official Model Context Protocol (MCP) Server with HTTP/SSE Transport

@@ -40,7 +40,8 @@ public record UpdateTierConfigCommand(
     int AnalyticsHistoryDays,
     string Description,
     string? AdminUserId,
-    string? CurrentUserRole = null
+    string? CurrentUserRole = null,
+    int? PhotoRetentionDays = null
 ) : ICommand<Result<UpdateTierConfigResultDto>>;
 
 public record UpdateTierConfigResultDto(
@@ -75,6 +76,10 @@ public class UpdateTierConfigCommandHandler : ICommandHandler<UpdateTierConfigCo
         config.AllowPhotoCompare = request.AllowPhotoCompare;
         config.AllowDataExport = request.AllowDataExport;
         config.AnalyticsHistoryDays = request.AnalyticsHistoryDays;
+        if (request.PhotoRetentionDays.HasValue)
+        {
+            config.PhotoRetentionDays = request.PhotoRetentionDays.Value;
+        }
         config.Description = request.Description;
         config.UpdatedByUserId = request.AdminUserId;
 

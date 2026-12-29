@@ -22,4 +22,12 @@ public interface IPhotoStorageService
         => SaveProgressPhotoAsync(null, fileStream, originalFileName, contentType, ct);
 
     Task<bool> DeletePhotoAsync(string relativePathOrUrl, CancellationToken ct = default);
+
+    /// <summary>
+    /// Physically removes an expired user-owned photo strictly inside uploads/users/{sanitizedUserId}/.
+    /// Invoked exclusively by the automated tier retention worker; rejects symlinks, traversal,
+    /// cross-user references, and shared demo/seed assets.
+    /// </summary>
+    Task<bool> PurgeExpiredPhotoAsync(string userId, string relativePathOrUrl, CancellationToken ct = default)
+        => Task.FromResult(false);
 }
