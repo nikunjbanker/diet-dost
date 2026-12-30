@@ -107,9 +107,16 @@ public class InAppNotificationService : IInAppNotificationService
         }
     }
 
+    public Task NotifyUserAccountActivatedAsync(
+        string userId,
+        string email,
+        CancellationToken ct = default)
+        => NotifyUserAccountActivatedAsync(userId, email, registrationTicket: null, ct);
+
     public async Task NotifyUserAccountActivatedAsync(
         string userId,
         string email,
+        string? registrationTicket,
         CancellationToken ct = default)
     {
         using var scope = _serviceProvider.CreateScope();
@@ -150,15 +157,23 @@ public class InAppNotificationService : IInAppNotificationService
 
         _logger.LogInformation("[NOTIFICATIONS] Persisted AccountActivated notification {NotificationId} for user {Email}", notification.Id, email);
 
-        // Push real-time SignalR event strictly to the activated user (prevent cross-user email/userId leakage)
+        // Push real-time SignalR event strictly to the applicant's single-use ticket group (unauthenticated pending screen)
+        // and the authenticated user identifier (never Clients.All, preventing cross-user email/userId leakage).
         try
         {
-            await _hubContext.Clients.User(userId).SendAsync("AccountApproved", new
+            var payload = new
             {
                 userId,
                 email,
                 message = "Your Diet-Dost account has been approved and activated! You can now log in."
-            }, ct);
+            };
+
+            if (!string.IsNullOrWhiteSpace(registrationTicket))
+            {
+                await _hubContext.Clients.Group($"applicant_{registrationTicket}").SendAsync("AccountApproved", payload, ct);
+            }
+
+            await _hubContext.Clients.User(userId).SendAsync("AccountApproved", payload, ct);
         }
         catch (Exception ex)
         {

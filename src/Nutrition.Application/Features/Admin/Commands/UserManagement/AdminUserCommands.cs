@@ -206,10 +206,12 @@ public class UpdateUserStatusCommandHandler : ICommandHandler<UpdateUserStatusCo
         }
 
         var wasInactive = !targetUser.IsActive;
+        var registrationTicket = wasInactive && request.IsActive ? targetUser.RegistrationTicket : null;
         targetUser.IsActive = request.IsActive;
         if (request.IsActive)
         {
             targetUser.IsEmailVerified = true;
+            targetUser.RegistrationTicket = null;
         }
         await _userRepo.UpdateAsync(targetUser, ct);
         await _uow.SaveChangesAsync(ct);
@@ -218,7 +220,7 @@ public class UpdateUserStatusCommandHandler : ICommandHandler<UpdateUserStatusCo
         {
             try
             {
-                await _notificationService.NotifyUserAccountActivatedAsync(targetUser.Id, targetUser.Email, ct);
+                await _notificationService.NotifyUserAccountActivatedAsync(targetUser.Id, targetUser.Email, registrationTicket, ct);
             }
             catch (Exception ex)
             {

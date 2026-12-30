@@ -217,6 +217,7 @@ public sealed class SqliteDatabaseInitializer : IDatabaseInitializer
         await EnsureColumnExistsAsync("Users", "ConsentUserAgent", "TEXT NULL", cancellationToken);
         await EnsureColumnExistsAsync("Users", "LastLoginAtUtc", "TEXT NULL", cancellationToken);
         await EnsureColumnExistsAsync("Users", "LastActiveUtc", "TEXT NULL", cancellationToken);
+        await EnsureColumnExistsAsync("Users", "RegistrationTicket", "TEXT NULL", cancellationToken);
         await EnsureColumnExistsAsync("Users", "ConcurrencyVersion", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnExistsAsync("Profiles", "ConcurrencyVersion", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnExistsAsync("Meals", "ConcurrencyVersion", "INTEGER NOT NULL DEFAULT 0", cancellationToken);

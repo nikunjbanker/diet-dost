@@ -66,6 +66,23 @@ public static class WebApplicationExtensions
         app.UseCors("AppCorsPolicy");
         app.UseResponseCompression();
         app.UseDefaultFiles();
+
+        // GAP-05: Block unauthenticated direct static access to user progress photos regardless of whether
+        // files reside in wwwroot/uploads (local dev) or Storage:WebRootPath/uploads (Azure Files SMB mount).
+        // Meal photos remain served under /uploads/users/*/meals/* until GET /api/media/meals/{id} migrates callers.
+        app.Use(async (context, next) =>
+        {
+            var reqPath = context.Request.Path.Value ?? string.Empty;
+            if (reqPath.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase) &&
+                reqPath.Contains("/users/", StringComparison.OrdinalIgnoreCase) &&
+                reqPath.Contains("/progress/", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            await next();
+        });
+
         app.UseStaticFiles(new StaticFileOptions
         {
             OnPrepareResponse = ctx =>
@@ -101,9 +118,10 @@ public static class WebApplicationExtensions
             OnPrepareResponse = ctx =>
             {
                 var reqPath = ctx.Context.Request.Path.Value ?? string.Empty;
-                // GAP-05: Block unauthenticated direct access to ALL user-scoped uploads (/uploads/users/*) via static file server.
+                // GAP-05: Block unauthenticated direct access to user progress photos via static file server.
+                // Meal photos remain served under /uploads/users/*/meals/* until GET /api/media/meals/{id} migrates frontend callers.
                 // Public demo assets (/uploads/progress/*.svg) remain accessible for initial page render.
-                if (reqPath.Contains("/users/", StringComparison.OrdinalIgnoreCase))
+                if (reqPath.Contains("/users/", StringComparison.OrdinalIgnoreCase) && reqPath.Contains("/progress/", StringComparison.OrdinalIgnoreCase))
                 {
                     ctx.Context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     ctx.Context.Response.ContentLength = 0;

@@ -31,5 +31,16 @@ public interface IInAppNotificationService
         string userId,
         string email,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Persists and pushes an approval event to the applicant's single-use SignalR channel (if pending)
+    /// and authenticated user identifier, without broadcasting globally.
+    /// </summary>
+    Task NotifyUserAccountActivatedAsync(
+        string userId,
+        string email,
+        string? registrationTicket,
+        CancellationToken ct = default)
+        => NotifyUserAccountActivatedAsync(userId, email, ct);
 }
 

@@ -165,6 +165,7 @@ public class AlphaUserRegistrationAndInAppNotificationTests : IDisposable
             Tier = UserTier.Free,
             IsActive = false,
             IsEmailVerified = false,
+            RegistrationTicket = "0123456789abcdef0123456789abcdef",
             TermsAcceptedAtUtc = DateTime.UtcNow,
             TermsVersionAccepted = "v1.0-202609",
             HealthConsentAcceptedAtUtc = DateTime.UtcNow,
@@ -208,6 +209,7 @@ public class AlphaUserRegistrationAndInAppNotificationTests : IDisposable
             Tier = UserTier.Free,
             IsActive = false,
             IsEmailVerified = false,
+            RegistrationTicket = "0123456789abcdef0123456789abcdef",
             TermsAcceptedAtUtc = DateTime.UtcNow,
             TermsVersionAccepted = "v1.0-202609",
             HealthConsentAcceptedAtUtc = DateTime.UtcNow,
@@ -235,6 +237,8 @@ public class AlphaUserRegistrationAndInAppNotificationTests : IDisposable
         var refreshedUser = await _db.Users.FindAsync(user.Id);
         Assert.NotNull(refreshedUser);
         Assert.True(refreshedUser.IsActive);
+        Assert.Null(refreshedUser.RegistrationTicket);
+        Assert.Contains("0123456789abcdef0123456789abcdef", _testNotificationService.ActivatedTickets);
 
         // 3. Assert activation notification recorded for applicant
         var activationNotif = await _db.Set<AppNotification>()
@@ -319,6 +323,7 @@ public class AlphaUserRegistrationAndInAppNotificationTests : IDisposable
     {
         private readonly DietTrackerDbContext _db;
         public List<AppNotification> DispatchedNotifications { get; } = new();
+        public List<string?> ActivatedTickets { get; } = new();
 
         public TestInAppNotificationService(DietTrackerDbContext db)
         {
@@ -345,7 +350,11 @@ public class AlphaUserRegistrationAndInAppNotificationTests : IDisposable
         }
 
         public async Task NotifyUserAccountActivatedAsync(string userId, string email, CancellationToken ct = default)
+            => await NotifyUserAccountActivatedAsync(userId, email, registrationTicket: null, ct);
+
+        public async Task NotifyUserAccountActivatedAsync(string userId, string email, string? registrationTicket, CancellationToken ct = default)
         {
+            ActivatedTickets.Add(registrationTicket);
             var notif = new AppNotification
             {
                 Id = Guid.NewGuid().ToString("N"),
