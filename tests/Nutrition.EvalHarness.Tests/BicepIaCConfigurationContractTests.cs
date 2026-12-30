@@ -356,7 +356,7 @@ public class BicepIaCConfigurationContractTests
         // H1/H3/H4: Log Analytics daily cap, Key Vault 90d soft-delete, DP key wrap role, secret change alert, budget
         Assert.Contains("param keyVaultSoftDeleteRetentionInDays int = 90", infraContent);
         Assert.Contains("softDeleteRetentionInDays: keyVaultSoftDeleteRetentionInDays", infraContent);
-        Assert.Contains("14b46e9e-c2b7-41b4-b07b-48a6f609e37c", infraContent);
+        Assert.Contains("12338af0-0e69-4776-bea7-57ae8d297424", infraContent);
         Assert.Contains("workspaceCapping:", infraContent);
         Assert.Contains("dailyQuotaGb:", infraContent);
         Assert.Contains("alert-kv-secret-changes-", infraContent);

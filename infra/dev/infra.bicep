@@ -586,13 +586,13 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   }
 }
 
-// Built-in Role Definition: Key Vault Crypto User (14b46e9e-c2b7-41b4-b07b-48a6f609e37c)
+// Built-in Role Definition: Key Vault Crypto User (12338af0-0e69-4776-bea7-57ae8d297424)
 // Enables ProtectKeysWithAzureKeyVault for encrypting ASP.NET Core Data Protection key ring.
 resource keyVaultCryptoUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(keyVault.id, managedIdentity.id, '14b46e9e-c2b7-41b4-b07b-48a6f609e37c')
+  name: guid(keyVault.id, managedIdentity.id, '12338af0-0e69-4776-bea7-57ae8d297424')
   scope: keyVault
   properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '14b46e9e-c2b7-41b4-b07b-48a6f609e37c')
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '12338af0-0e69-4776-bea7-57ae8d297424')
     principalId: managedIdentity.properties.principalId
     principalType: 'ServicePrincipal'
   }
