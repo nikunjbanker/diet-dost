@@ -71,6 +71,9 @@ param enableAcr bool = false
 @description('Provision Azure Storage Account and Azure Files SMB 3.1.1 share (default true for persistent photos & Data Protection keys).')
 param enableStorage bool = true
 
+@description('Key Vault soft-delete retention days (90 for new vaults; immutable once set on existing vaults).')
+param keyVaultSoftDeleteRetentionInDays int = 90
+
 @description('Optional IP rules for Key Vault firewall when VNet is disabled (e.g. non-VNet ACA outbound IPs). Keeps defaultAction Deny when populated.')
 param keyVaultIpRules array = []
 
@@ -569,7 +572,7 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     tenantId: subscription().tenantId
     enableRbacAuthorization: true
     enableSoftDelete: true
-    softDeleteRetentionInDays: 90
+    softDeleteRetentionInDays: keyVaultSoftDeleteRetentionInDays
     enablePurgeProtection: true
     networkAcls: kvNetworkAcls
   }

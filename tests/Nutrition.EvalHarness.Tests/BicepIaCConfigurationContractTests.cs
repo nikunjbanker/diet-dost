@@ -354,7 +354,8 @@ public class BicepIaCConfigurationContractTests
         Assert.Contains("kerberosTicketEncryption: 'AES-256'", infraContent);
 
         // H1/H3/H4: Log Analytics daily cap, Key Vault 90d soft-delete, DP key wrap role, secret change alert, budget
-        Assert.Contains("softDeleteRetentionInDays: 90", infraContent);
+        Assert.Contains("param keyVaultSoftDeleteRetentionInDays int = 90", infraContent);
+        Assert.Contains("softDeleteRetentionInDays: keyVaultSoftDeleteRetentionInDays", infraContent);
         Assert.Contains("14b46e9e-c2b7-41b4-b07b-48a6f609e37c", infraContent);
         Assert.Contains("workspaceCapping:", infraContent);
         Assert.Contains("dailyQuotaGb:", infraContent);

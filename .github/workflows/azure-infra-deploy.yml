@@ -521,10 +521,12 @@ jobs:
           fi
 
       - name: '3b. Detect and Auto-Recover Soft-Deleted Key Vaults (Idempotency Guard)'
+        id: recover-kv
         run: |
           echo "Scanning for soft-deleted Key Vaults matching target environment '${{ inputs.environment }}'..."
           TARGET_PREFIX="kvdost${{ inputs.environment }}"
           SPECIFIED_KV="${{ inputs.keyVaultName }}"
+          RG="${{ needs.validate-infrastructure.outputs.rg_name || inputs.resourceGroupName || vars.AZURE_RESOURCE_GROUP || 'rg-dietdost-dev' }}"
           DELETED_KVS=$(az keyvault list-deleted --query "[].{name: name, location: properties.location}" -o tsv 2>/dev/null || true)
           if [ -n "$DELETED_KVS" ]; then
             echo "Inspecting soft-deleted Key Vault(s):"
@@ -543,6 +545,21 @@ jobs:
           else
             echo "✅ No soft-deleted Key Vaults detected in subscription."
           fi
+
+          # Key Vault softDeleteRetentionInDays is immutable once set on an existing vault; preserve it to prevent ARM BadRequest.
+          EXISTING_KV="$SPECIFIED_KV"
+          if [ -z "$EXISTING_KV" ]; then
+            EXISTING_KV=$(az keyvault list --resource-group "$RG" --query "[?starts_with(name, '$TARGET_PREFIX')].name | [0]" -o tsv 2>/dev/null || true)
+          fi
+          KV_SOFT_DELETE_DAYS=90
+          if [ -n "$EXISTING_KV" ]; then
+            CURRENT_RETENTION=$(az keyvault show --name "$EXISTING_KV" --resource-group "$RG" --query "properties.softDeleteRetentionInDays" -o tsv 2>/dev/null || true)
+            if [[ "$CURRENT_RETENTION" =~ ^[0-9]+$ ]]; then
+              KV_SOFT_DELETE_DAYS="$CURRENT_RETENTION"
+              echo "Preserving immutable softDeleteRetentionInDays=$KV_SOFT_DELETE_DAYS on existing Key Vault '$EXISTING_KV'."
+            fi
+          fi
+          echo "kv_soft_delete_days=$KV_SOFT_DELETE_DAYS" >> "$GITHUB_OUTPUT"
 
       - name: '3c. Detect and Auto-Remediate ACA Environment Storage Drift (Idempotency Guard)'
         if: ${{ (inputs.hostingTarget || 'aca-free') != 'appservice-free' && inputs.enableStorage != false }}
@@ -586,6 +603,7 @@ jobs:
             fileShareQuotaGb=${{ inputs.fileShareQuotaGb }}
             acrName=${{ inputs.acrName }}
             keyVaultName=${{ inputs.keyVaultName }}
+            keyVaultSoftDeleteRetentionInDays=${{ steps.recover-kv.outputs.kv_soft_delete_days }}
             acaSubnetName=${{ inputs.acaSubnetName || 'snet-aca-infra' }}
             hostingTarget=${{ inputs.hostingTarget || 'aca-free' }}
             enableVnet=${{ inputs.enableVnet == true || (inputs.hostingTarget || 'aca-free') == 'aca-standard' }}
