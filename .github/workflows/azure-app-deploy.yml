@@ -729,6 +729,20 @@ jobs:
             echo "$ACR_TOKEN" | podman login "${ACR_NAME}.azurecr.io" -u "00000000-0000-0000-0000-000000000000" --password-stdin
           else
             echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+            # Mirror Podman's auth.json into ~/.docker/config.json so actions/attest-build-provenance can push attestations
+            mkdir -p ~/.docker
+            chmod 700 ~/.docker
+            if [ -n "${REGISTRY_AUTH_FILE:-}" ] && [ -f "$REGISTRY_AUTH_FILE" ]; then
+              cp "$REGISTRY_AUTH_FILE" ~/.docker/config.json
+            elif [ -f "${XDG_RUNTIME_DIR:-}/containers/auth.json" ]; then
+              cp "${XDG_RUNTIME_DIR}/containers/auth.json" ~/.docker/config.json
+            elif [ -f "$HOME/.config/containers/auth.json" ]; then
+              cp "$HOME/.config/containers/auth.json" ~/.docker/config.json
+            else
+              echo "ERROR: Podman auth.json not found for attestation push." >&2
+              exit 1
+            fi
+            chmod 600 ~/.docker/config.json
           fi
 
           podman push --digestfile=image.digest "$IMAGE_TAG"
@@ -749,6 +763,10 @@ jobs:
           subject-name: ${{ steps.build-image.outputs.image_repo }}
           subject-digest: ${{ steps.push-image.outputs.image_digest }}
           push-to-registry: true
+
+      - name: 9c. Remove Temporary Docker Registry Credentials
+        if: always() && (inputs.containerRegistry || 'ghcr') == 'ghcr' && (inputs.hostingTarget || 'aca-free') != 'aca-standard'
+        run: rm -f ~/.docker/config.json
 
       - name: 10. Deploy Application Container App via Bicep (Digest-Pinned, Key Vault Refs Only)
         if: ${{ (inputs.hostingTarget || 'aca-free') != 'appservice-free' }}
