@@ -117,6 +117,9 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
 
         // Alpha Preview Access Gate:
         // New user accounts require manual activation by the application owner (nikunj_banker@hotmail.com).
+        // Single-use ticket allows the unauthenticated pending-approval screen to listen on its own SignalR group
+        var registrationTicket = Guid.NewGuid().ToString("N");
+
         // Therefore, IsActive is set to false initially.
         var user = new ApplicationUser
         {
@@ -126,6 +129,7 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
             NormalizedMobileNumber = normalizedPhone,
             PasswordHash = _passwordHasher.HashPassword(request.Password),
             SecurityStamp = Guid.NewGuid().ToString("N"),
+            RegistrationTicket = registrationTicket,
             Role = UserRole.User,
             Tier = UserTier.Free,
             IsEmailVerified = false,
@@ -179,7 +183,6 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
         await _uow.SaveChangesAsync(ct);
 
         // Dispatch in-app notification to SuperAdmin
-        var registrationTicket = Guid.NewGuid().ToString("N");
         if (_notificationService != null)
         {
             try

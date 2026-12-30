@@ -370,6 +370,7 @@ public sealed class AzureSqlDatabaseInitializer : IDatabaseInitializer
         await EnsureColumnExistsAsync("Users", "ConsentUserAgent", "NVARCHAR(MAX) NULL", cancellationToken);
         await EnsureColumnExistsAsync("Users", "LastLoginAtUtc", "DATETIME2 NULL", cancellationToken);
         await EnsureColumnExistsAsync("Users", "LastActiveUtc", "DATETIME2 NULL", cancellationToken);
+        await EnsureColumnExistsAsync("Users", "RegistrationTicket", "NVARCHAR(64) NULL", cancellationToken);
         await EnsureColumnExistsAsync("Users", "ConcurrencyVersion", "BIGINT NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnExistsAsync("Profiles", "ConcurrencyVersion", "BIGINT NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnExistsAsync("Meals", "ConcurrencyVersion", "BIGINT NOT NULL DEFAULT 0", cancellationToken);

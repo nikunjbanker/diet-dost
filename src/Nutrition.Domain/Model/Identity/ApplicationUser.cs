@@ -52,6 +52,13 @@ public partial class ApplicationUser : ISoftDeletable, IAggregateRoot, IConcurre
     public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
 
     /// <summary>
+    /// Single-use 32-character hexadecimal ticket issued during Alpha registration so the
+    /// unauthenticated pending-approval screen can receive its own SignalR AccountApproved event.
+    /// Cleared upon account activation.
+    /// </summary>
+    public string? RegistrationTicket { get; set; }
+
+    /// <summary>
     /// Authorization role (User, Admin, SuperAdmin).
     /// </summary>
     public UserRole Role { get; set; } = UserRole.User;

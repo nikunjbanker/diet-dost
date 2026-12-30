@@ -24,11 +24,12 @@ Adversarial review surfaced orthogonal pre-existing P0/P1 security issues schedu
 
 ## Decision
 1. Restricted `MealTools.AnalyzeMealPhoto` strictly to Base64 / data-URI payloads.
-2. Scoped `InAppNotificationService.NotifyUserAccountActivatedAsync` SignalR push strictly to `Clients.User(userId)`.
+2. Scoped `InAppNotificationService.NotifyUserAccountActivatedAsync` SignalR push strictly to the applicant's single-use `applicant_{registrationTicket}` group (persisted on `ApplicationUser.RegistrationTicket` at registration and cleared upon activation) and `Clients.User(userId)` — never `Clients.All` — preserving unauthenticated pending-approval notifications with zero cross-user PII leakage.
 3. Redacted raw request/response bodies in `HttpPayloadTelemetryMiddleware`, tagging only payload byte lengths, content types, and HTTP status codes.
 4. Restricted `DefaultDevJwtKey` fallback in `SecurityAndAuthExtensions` strictly to `env.IsDevelopment()`.
-5. Extended the `/uploads` static-file 403 guard to all `/uploads/users/` paths.
+5. Enforced the GAP-05 `/uploads/users/*/progress/*` 403 guard via short-circuit middleware **before** `app.UseStaticFiles()` so both `wwwroot/uploads` (local dev) and `Storage:WebRootPath/uploads` (Azure Files SMB) are protected identically. Kept `/uploads/users/*/meals/*` accessible until a follow-up PR introduces `GET /api/media/meals/{id}` and updates frontend callers (`meal-logger.js`, `review-modal.js`, `admin-modal.js`).
 6. Hardened `ExportMealHistoryQuery.EscapeCsv` against CSV formula injection.
 
 ## Consequences
-- Eliminates LFI, cross-user SignalR PII leakage, PHI telemetry exposure, dev-key leakage in deployed environments, static user-upload bypass, and CSV formula injection.
+- Eliminates LFI, cross-user SignalR PII leakage, PHI telemetry exposure, dev-key leakage in deployed environments, local `wwwroot/uploads` GAP-05 progress-photo static bypass, and CSV formula injection.
+- Preserves exact live parity for existing user-uploaded meal photos and unauthenticated pending-approval real-time activation notifications.
